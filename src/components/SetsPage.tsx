@@ -76,6 +76,7 @@ interface ImpactScope {
   latest?: { year: number; decks: number; archetypes: Record<string, number> } | null
   card_usage?: Record<string, Record<string, { pool: number; rows: { name: string; clan?: string; decks: number; copies: number }[] }>>
   deck_shape?: Record<string, ImpactShape>
+  ride?: Record<string, Record<string, { pool: number; fallback?: boolean; rows: { name: string; decks: number; copies: number }[] }>>
 }
 interface ImpactFile { generated: string; decks_total: number; scopes: Record<string, ImpactScope> }
 
@@ -199,7 +200,6 @@ function tagText(main: string, accent?: string): string {
   const options = [...(accent ? [accent] : []), shade(main, 1), shade(main, 3)]
   return options.find(readable) ?? '#f8fafc'
 }
-const DECKS = ['Deck A', 'Deck B', 'Deck C', 'Deck D', 'Deck E', 'Deck F', 'Deck G', 'Deck H']
 const TRIGGER_ROWS = [
   { label: 'Critical', max: 8, avg: 7.7, pct: 100 },
   { label: 'Draw', max: 8, avg: 0.9, pct: 33 },
@@ -224,22 +224,10 @@ const GRADE_CURVE = [
   { g: 'G4+', v: 0.5 },
 ]
 
-/** Stable number per scope, so each era shows slightly different sample numbers. */
-function seedOf(scope: Scope): number {
-  let h = 7
-  for (const ch of scope) h = (h * 31 + ch.charCodeAt(0)) % 9973
-  return h
-}
-
-function vary(base: number, scope: Scope, salt: number, amt: number): number {
-  const k = ((seedOf(scope) + salt * 13) % 5) - 2
-  return Math.max(0, base + k * amt)
-}
-
 /** Exact odds of at least one trigger among n cards drawn from a deck of d cards with t triggers. */
 function atLeastOne(t: number, d: number, n: number): number {
   let none = 1
-  for (let i = 0; i < n; i++) none *= Math.max(0, d - t - i) / (d - i)
+  for (let i = 0; i < n && i < d; i++) none *= Math.max(0, d - t - i) / (d - i)
   return 1 - none
 }
 
@@ -304,30 +292,35 @@ function Bar({ pct, color }: { pct: number; color?: string }) {
   )
 }
 
+const COLLAPSED = new Set<string>()
+
 function Mock({ title, note, children, live, action }: { title: string; note: string; children: ReactNode; live?: boolean; action?: ReactNode }) {
+  const [open, setOpen] = useState(!COLLAPSED.has(title))
   return (
     <section className="relative border border-slate-800 rounded-xl p-4 bg-slate-950/50 mb-5">
       {action && <div className="absolute top-4 right-4 z-10">{action}</div>}
       <div className="flex items-center justify-between gap-2 mb-1">
-        <h2 className="text-base font-bold text-slate-100">{title}</h2>
+        <button
+          type="button"
+          onClick={() => {
+            if (open) COLLAPSED.add(title)
+            else COLLAPSED.delete(title)
+            setOpen(!open)
+          }}
+          className="flex items-center gap-2 text-left"
+        >
+          {open ? <IconChevronDown className="w-4 h-4 shrink-0" /> : <IconChevronRight className="w-4 h-4 shrink-0" />}
+          <h2 className="text-base font-bold text-slate-100">{title}</h2>
+        </button>
         {!live && (
           <span className="text-[10px] uppercase tracking-wide px-2 py-0.5 rounded border border-dashed border-amber-400/50 text-amber-300">
             Mockup
           </span>
         )}
       </div>
-      <p className={`text-xs text-slate-500 mb-4 ${action ? 'pr-72' : ''}`}>{note}</p>
-      {children}
+      <p hidden={!open} className={`text-xs text-slate-500 mb-4 ${action ? 'pr-72' : ''}`}>{note}</p>
+      <div hidden={!open}>{children}</div>
     </section>
-  )
-}
-
-function Stat({ label, value }: { label: string; value: number }) {
-  return (
-    <div className="flex-1 min-w-[7rem] border border-slate-800 rounded-lg p-3 text-center">
-      <div className="text-2xl font-bold tabular-nums text-slate-100">{value}</div>
-      <div className="text-xs text-slate-500">{label}</div>
-    </div>
   )
 }
 
@@ -687,7 +680,7 @@ function archetypeOptions(impact: ImpactFile | null, scope: Scope): ImpactArchet
     .sort((a, b) => b.decks - a.decks)
 }
 
-function ArchetypePicker({ options, value, onChange }: { options: ImpactArchetypeRow[]; value: string; onChange: (v: string) => void }) {
+function ArchetypePicker({ options, value, onChange, className = 'w-64 shrink-0', meta, accent }: { options: ImpactArchetypeRow[]; value: string; onChange: (v: string) => void; className?: string; meta?: ReactNode; accent?: string }) {
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState('')
   const box = useRef<HTMLDivElement>(null)
@@ -707,13 +700,15 @@ function ArchetypePicker({ options, value, onChange }: { options: ImpactArchetyp
     setQ('')
   }
   return (
-        <div ref={box} className="relative w-64 shrink-0">
+        <div ref={box} className={'relative ' + className}>
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
+        style={accent ? { borderTopColor: accent, borderTopWidth: 3 } : undefined}
         className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded border border-slate-700 bg-slate-900 text-sm text-slate-200 hover:border-slate-500"
       >
-        <span className="truncate">{value || 'All decks'}</span>
+        <span className="truncate flex-1 text-left">{value || 'All decks'}</span>
+        {meta}
         <IconChevronDown className="w-3.5 h-3.5 shrink-0" />
       </button>
       {open && (
@@ -901,8 +896,10 @@ function DeckShape({ impact, scope, arch }: { impact: ImpactFile | null; scope: 
   )
 }
 
-function DriveOdds() {
-  const [triggers, setTriggers] = useState(16)
+function DriveOdds({ impact, scope, arch }: { impact: ImpactFile | null; scope: Scope; arch: string }) {
+  const shape = impact?.scopes[scope]?.deck_shape?.[arch]
+  const avgTriggers = shape ? Object.values(shape.triggers).reduce((n, v) => n + v.copies, 0) / shape.decks : 16
+  const [triggers, setTriggers] = useState(Math.min(16, Math.max(0, Math.round(avgTriggers))))
   const [cards, setCards] = useState(50)
   const twin = atLeastOne(triggers, cards, 2)
   const triple = atLeastOne(triggers, cards, 3)
@@ -911,11 +908,11 @@ function DriveOdds() {
       <div className="grid sm:grid-cols-2 gap-4 mb-4 text-sm">
         <label className="block">
           <span className="text-slate-400">Triggers in deck: <b className="text-slate-100">{triggers}</b></span>
-          <input type="range" min={8} max={20} value={triggers} onChange={(e) => setTriggers(Number(e.target.value))} className="w-full accent-amber-400" />
+          <input type="range" min={0} max={16} value={triggers} onChange={(e) => { const v = Number(e.target.value); setTriggers(v); if (cards < v) setCards(v) }} className="w-full accent-amber-400" />
         </label>
         <label className="block">
           <span className="text-slate-400">Cards in deck: <b className="text-slate-100">{cards}</b></span>
-          <input type="range" min={40} max={50} value={cards} onChange={(e) => setCards(Number(e.target.value))} className="w-full accent-amber-400" />
+          <input type="range" min={triggers} max={50} value={cards} onChange={(e) => setCards(Number(e.target.value))} className="w-full accent-amber-400" />
         </label>
       </div>
       <div className="space-y-2 text-sm">
@@ -932,80 +929,324 @@ function DriveOdds() {
           </div>
         ))}
       </div>
-      <p className="text-[11px] text-slate-500 mt-3">These odds are real math, not sample data.</p>
+      {shape && (
+        <div className="mt-5">
+          <div className="text-xs font-semibold text-slate-400 mb-2">Chance of at least one, by trigger type ({cards}-card deck)</div>
+          <div className="grid grid-cols-[7rem_4.5rem_1fr_1fr] gap-x-3 gap-y-1.5 items-center text-sm">
+            <span className="text-xs text-slate-500">Trigger</span>
+            <span className="text-xs text-slate-500 text-right">Avg copies</span>
+            <span className="text-xs text-slate-500">Twin drive</span>
+            <span className="text-xs text-slate-500">Triple drive</span>
+            {TRIGGER_ROWS.map((t) => {
+              const copies = (shape.triggers[t.label]?.copies ?? 0) / shape.decks
+              if (copies <= 0) return null
+              return (
+                <div key={t.label} className="contents">
+                  <span className="flex items-center gap-1.5 text-slate-300">
+                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: TRIGGER_COLORS[t.label] }} />
+                    {t.label}
+                  </span>
+                  <span className="text-right tabular-nums text-slate-400">{copies.toFixed(1)}</span>
+                  {[2, 3].map((n) => {
+                    const p = atLeastOne(copies, cards, n)
+                    return (
+                      <div key={n} className="flex items-center gap-2">
+                        <div className="flex-1">
+                          <Bar pct={p * 100} color={TRIGGER_COLORS[t.label]} />
+                        </div>
+                        <span className="w-10 text-right text-xs tabular-nums">{Math.round(p * 100)}%</span>
+                      </div>
+                    )
+                  })}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+      <p className="text-[11px] text-slate-500 mt-3">Odds are real math. The sliders start at this selection's average trigger count, and the table uses its average copies of each trigger.</p>
     </div>
   )
 }
 
-function RideLines({ scope }: { scope: Scope }) {
-  const seed = seedOf(scope)
+function RideLines({ impact, scope, arch }: { impact: ImpactFile | null; scope: Scope; arch: string }) {
+  const sc = impact?.scopes[scope]
+  if (!impact || !sc) return <ScopeNote impact={impact} scope={scope} />
+  const names = arch
+    ? [arch]
+    : sc.archetypes.filter((a) => a.name !== 'Unlisted' && a.name !== a.clan && sc.ride?.[a.name]).slice(0, 5).map((a) => a.name)
+  const chains = names.filter((n) => sc.ride?.[n])
+  if (chains.length === 0) return <p className="text-sm text-slate-500">No ride data for this selection yet. Re-run build_set_impact.py.</p>
   return (
-    <div className="space-y-2">
-      {DECKS.slice(0, 4).map((d, i) => (
-        <div key={d} className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="w-20 font-semibold text-slate-200">{d}</span>
-          {['G0', 'G1', 'G2', 'G3'].map((g, j) => (
-            <span key={g} className="flex items-center gap-2">
-              <span className="px-2 py-1 rounded border border-slate-700 bg-slate-900 text-xs">
-                {g} · Unit {String.fromCharCode(65 + ((i + j + seed) % 6))}
-                {j + 1}
-              </span>
-              {j < 3 && <span className="text-slate-600">→</span>}
-            </span>
+    <div className="space-y-5">
+      {chains.map((n) => {
+        const ride = sc.ride?.[n] ?? {}
+        const clan = sc.archetypes.find((a) => a.name === n)?.clan ?? ''
+        const grades = ['0', '1', '2', '3'].filter((g) => ride[g])
+        return (
+          <div key={n}>
+            {!arch && (
+              <div className="flex items-center gap-2 mb-2 text-sm font-semibold text-slate-200">
+                <span className="w-3.5 h-3.5 rounded-full shrink-0" style={{ background: clanPaint(clan, 0, 3) }} />
+                <CardPreview name={n} className="truncate">{n}</CardPreview>
+              </div>
+            )}
+            <div className="flex items-stretch gap-2">
+              {grades.map((g, gi) => (
+                <div key={g} className="contents">
+                  {gi > 0 && <span className="self-center text-slate-600">→</span>}
+                  <div
+                    className="flex-1 min-w-0 border border-slate-800 rounded-lg p-3 bg-slate-900/60"
+                    style={{ borderTopColor: clanColor(clan), borderTopWidth: 2 }}
+                  >
+                    <div className="text-[11px] text-slate-500 mb-1.5">Grade {g}{g === '0' ? ' · starting vanguard' : ''}{ride[g].fallback && <span className="text-amber-400/80"> · no designated ride, using support cards</span>}</div>
+                    {ride[g].rows.map((r, j) => (
+                      <div
+                        key={r.name}
+                        className={`flex items-center justify-between gap-2 ${j === 0 ? 'text-sm font-semibold text-slate-100' : 'text-xs text-slate-400 mt-1'}`}
+                      >
+                        <CardPreview name={r.name} className="truncate">{r.name}</CardPreview>
+                        <span className="tabular-nums shrink-0 text-slate-500">{ride[g].pool ? Math.round((r.decks / ride[g].pool) * 100) : 0}%</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )
+      })}
+      <p className="text-[11px] text-slate-500">
+        Inferred: decklists don't record which units were ridden, so each grade shows the most-played Normal Units that have a vanguard skill (or no skill at all), with sentinels left out, and the share of decks running each.
+      </p>
+    </div>
+  )
+}
+
+function DeckCompare({ impact, scope, arch }: { impact: ImpactFile | null; scope: Scope; arch: string }) {
+  const opts = archetypeOptions(impact, scope)
+  const first = arch || opts[0]?.name || ''
+  const [a, setA] = useState(first)
+  const [b, setB] = useState(opts.find((o) => o.name !== first)?.name ?? '')
+  const sc = impact?.scopes[scope]
+  if (!impact || !sc) {
+    return (
+      <Mock live title="5. Deck compare" note="Pick two archetypes and compare them side by side.">
+        <ScopeNote impact={impact} scope={scope} />
+      </Mock>
+    )
+  }
+  const lat = sc.latest
+  const side = (n: string) => {
+    const r = sc.archetypes.find((x) => x.name === n)
+    const decks = n ? r?.decks ?? 0 : sc.decks
+    return {
+      r,
+      clan: r?.clan ?? '',
+      decks,
+      share: sc.decks ? (decks / sc.decks) * 100 : 0,
+      now: n && lat && lat.decks ? ((lat.archetypes[n] ?? 0) / lat.decks) * 100 : null,
+      shape: sc.deck_shape?.[n],
+      ride: sc.ride?.[n],
+      stride: sc.card_usage?.[n]?.stride,
+    }
+  }
+  const S = [side(a), side(b)]
+  const dash = <span className="text-slate-500">—</span>
+  const wins = (vals: (number | null)[], i: number) => {
+    const v = vals[i]
+    const o = vals[1 - i]
+    return v != null && (o == null || v > o)
+  }
+  const head = (t: string) => (
+    <div key={'h-' + t} className="col-span-3 flex items-center gap-3 mt-5">
+      <h3 className="text-sm font-semibold text-slate-200">{t}</h3>
+      <div className="flex-1 border-t border-slate-800" />
+    </div>
+  )
+  const row = (key: string, label: ReactNode, cells: ReactNode[]) => (
+    <div key={key} className="contents">
+      <span className="text-xs text-slate-400 pt-0.5">{label}</span>
+      {cells.map((c, i) => (
+        <div key={i} className="min-w-0 text-sm">
+          {c}
+        </div>
+      ))}
+    </div>
+  )
+  const avgOf = (i: number, t: string) => {
+    const sh = S[i].shape
+    return sh ? (sh.triggers[t]?.copies ?? 0) / sh.decks : 0
+  }
+  const totals = [0, 1].map((i) => {
+    const sh = S[i].shape
+    return sh ? Object.values(sh.triggers).reduce((n, v) => n + v.copies, 0) / sh.decks : 0
+  })
+  const odds = (p: number, color: string) => (
+    <div className="flex items-center gap-2">
+      <div className="flex-1">
+        <Bar pct={p * 100} color={color} />
+      </div>
+      <span className="w-12 text-right text-xs tabular-nums">{(p * 100).toFixed(1)}%</span>
+    </div>
+  )
+  const dot = (t: string) => <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: TRIGGER_COLORS[t] }} />
+  const sideColor = (i: number) => (S[i].clan ? clanPaint(S[i].clan, 0, 6) : '#64748b')
+  const meter = (i: number, text: ReactNode, pct: number, strong: boolean) => (
+    <div className="flex items-center gap-3">
+      <div className="flex-1">
+        <Bar pct={pct} color={sideColor(i)} />
+      </div>
+      <span className={'w-44 shrink-0 text-right text-xs tabular-nums ' + (strong ? 'font-semibold text-slate-100' : 'text-slate-400')}>{text}</span>
+    </div>
+  )
+  const pips = (t: string, v: number) => {
+    const tenths = Math.round(v * 10)
+    const full = Math.floor(tenths / 10)
+    const rem = (tenths % 10) / 10
+    const mask = 'conic-gradient(#000 ' + rem * 360 + 'deg, transparent 0)'
+    return (
+      <span className="flex items-center gap-1">
+        {Array.from({ length: full }, (_, k) => (
+          <span key={k} className="w-3.5 h-3.5 rounded-full" style={{ background: TRIGGER_COLORS[t] }} />
+        ))}
+        {rem > 0 && (
+          <span className="relative w-3.5 h-3.5 rounded-full bg-slate-800 overflow-hidden">
+            <span className="absolute inset-0" style={{ background: TRIGGER_COLORS[t], WebkitMaskImage: mask, maskImage: mask }} />
+          </span>
+        )}
+        <span className="ml-1 text-xs tabular-nums text-slate-400">{v.toFixed(1)}</span>
+      </span>
+    )
+  }
+  return (
+    <Mock
+      live
+      title="5. Deck compare"
+      note="Pick two archetypes and compare them side by side."
+      action={
+        <div className="flex items-center gap-2">
+          {[0, 1].map((i) => (
+            <div key={i} className="flex items-center gap-2">
+              {i === 1 && <span className="text-xs font-bold text-slate-500">vs</span>}
+              <ArchetypePicker
+                className="w-[27rem] shrink-0"
+                options={opts}
+                value={i === 0 ? a : b}
+                onChange={i === 0 ? setA : setB}
+                accent={S[i].clan ? clanColor(S[i].clan) : '#64748b'}
+                meta={
+                  <span className="shrink-0 flex items-center gap-1.5 text-xs text-slate-400">
+                    <span className="w-2.5 h-2.5 rounded-full" style={{ background: S[i].clan ? clanPaint(S[i].clan, 0, 3) : '#64748b' }} />
+                    {S[i].clan || 'All decks'} · {S[i].decks}
+                  </span>
+                }
+              />
+            </div>
           ))}
         </div>
-      ))}
-    </div>
-  )
-}
+      }
+    >
+    <div className="grid grid-cols-[7rem_1fr_1fr] gap-x-6 gap-y-2.5 items-start">
 
-function DeckCompare({ scope }: { scope: Scope }) {
-  const [a, setA] = useState(0)
-  const [b, setB] = useState(1)
-  const shared = Math.round(vary(12 + ((a * 3 + b * 5) % 9), scope, 70, 1))
-  const select = (v: number, on: (n: number) => void) => (
-    <select value={v} onChange={(e) => on(Number(e.target.value))} className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-sm">
-      {DECKS.map((d, i) => (
-        <option key={d} value={i}>
-          {d}
-        </option>
-      ))}
-    </select>
-  )
-  const rows = [
-    ['Grade 0 units', 12, 10],
-    ['Grade 1 units', 10, 11],
-    ['Grade 2 units', 8, 9],
-    ['Grade 3 units', 9, 8],
-    ['Triggers', 16, 16],
-  ] as const
-  return (
-    <div>
-      <div className="flex flex-wrap items-center gap-3 mb-4 text-sm">
-        {select(a, setA)}
-        <span className="text-slate-500">vs</span>
-        {select(b, setB)}
-      </div>
-      <div className="flex flex-wrap gap-3 mb-4">
-        <Stat label="Shared cards" value={shared} />
-        <Stat label={`Only in ${DECKS[a]}`} value={50 - shared} />
-        <Stat label={`Only in ${DECKS[b]}`} value={50 - shared} />
-      </div>
-      <div className="space-y-1 text-sm">
-        <div className="grid grid-cols-[1fr_6rem_6rem] gap-3 text-xs text-slate-500">
-          <span>Breakdown</span>
-          <span className="text-right">{DECKS[a]}</span>
-          <span className="text-right">{DECKS[b]}</span>
+      {head('Meta standing')}
+      {row('decks', 'Decks', S.map((s, i) => meter(
+        i,
+        s.decks + ' · ' + s.share.toFixed(1) + '% of scope',
+        (s.decks / Math.max(1, S[0].decks, S[1].decks)) * 100,
+        wins(S.map((x) => x.decks), i),
+      )))}
+      {row('rated', 'Rated decks', S.map((s, i) => meter(
+        i,
+        s.r?.rated != null ? s.r.rated + (s.decks ? ' · ' + Math.round((s.r.rated / s.decks) * 100) + '% of its decks' : '') : '—',
+        ((s.r?.rated ?? 0) / Math.max(1, S[0].r?.rated ?? 0, S[1].r?.rated ?? 0)) * 100,
+        wins(S.map((x) => x.r?.rated ?? null), i),
+      )))}
+      {row('strength', 'Strength', S.map((s, i) => meter(
+        i,
+        s.r?.strength != null ? ((s.r.strength * 10) / 8).toFixed(1) + ' / 10' : '—',
+        ((s.r?.strength ?? 0) / 8) * 100,
+        wins(S.map((x) => x.r?.strength ?? null), i),
+      )))}
+      {row('trend', lat ? `Share in ${lat.year}` : 'Recent trend', S.map((s, i) => {
+        if (s.now == null) return dash
+        const d = s.now - s.share
+        const top = Math.max(0.1, S[0].share, S[1].share, S[0].now ?? 0, S[1].now ?? 0)
+        const text = s.now === 0
+          ? <span className="text-slate-500">None in {lat?.year}</span>
+          : <span>{s.now.toFixed(1)}% <span className={d >= 0 ? 'text-emerald-400' : 'text-red-400'}>{d >= 0 ? '▲' : '▼'} {Math.abs(d).toFixed(1)} pts</span></span>
+        return meter(i, text, (s.now / top) * 100, wins(S.map((x) => x.now), i))
+      }))}
+
+      {head('Triggers and drive check')}
+      {row('trig-none', 'No trigger', S.map((s, i) => (
+        <div className="flex items-center gap-3">
+          <span className="w-52 shrink-0 text-xs text-slate-400">{s.shape ? totals[i].toFixed(1) + ' triggers per deck' : '—'}</span>
+          <div className="flex-1 min-w-0">{s.shape ? odds(Math.max(0, 1 - totals[i] / 50), '#64748b') : dash}</div>
         </div>
-        {rows.map(([label, x, y]) => (
-          <div key={label} className="grid grid-cols-[1fr_6rem_6rem] gap-3 tabular-nums">
-            <span className="text-slate-300">{label}</span>
-            <span className="text-right">{x}</span>
-            <span className="text-right">{y}</span>
+      )))}
+      {TRIGGER_ROWS.map((t) => {
+        if (avgOf(0, t.label) <= 0 && avgOf(1, t.label) <= 0) return null
+        return row('trig-' + t.label, <span className="flex items-center gap-1.5 text-slate-300">{dot(t.label)}{t.label}</span>, S.map((s, i) => (
+          <div className="flex items-center gap-3">
+            <div className="w-52 shrink-0">{pips(t.label, avgOf(i, t.label))}</div>
+            <div className="flex-1 min-w-0">{s.shape ? odds(avgOf(i, t.label) / 50, TRIGGER_COLORS[t.label]) : dash}</div>
           </div>
-        ))}
-      </div>
+        )))
+      })}
+
+      {head('Ride lines')}
+      {['0', '1', '2', '3'].map((g) => row('ride-' + g, 'Grade ' + g, S.map((s, i) => {
+        const e = s.ride?.[g]
+        if (!e) return dash
+        return (
+          <div className="space-y-1">
+            {e.rows.slice(0, 3).map((r, j) => {
+              const p = e.pool ? (r.decks / e.pool) * 100 : 0
+              const best = j === 0
+              return (
+                <div
+                  key={r.name}
+                  className={'flex items-center gap-3 ' + (best ? 'rounded-md bg-slate-800/70 px-2 py-1.5' : 'px-2')}
+                  style={best ? { borderLeft: '3px solid ' + (S[i].clan ? clanColor(S[i].clan) : '#64748b') } : undefined}
+                >
+                  <span className="basis-1/2 min-w-0 flex items-center gap-1.5">
+                    {best && <span className="text-xs text-amber-300 shrink-0">★</span>}
+                    <CardPreview name={r.name} className={'truncate ' + (best ? 'font-semibold text-slate-100' : 'text-xs text-slate-500')}>{r.name}</CardPreview>
+                  </span>
+                  <div className={'flex-1 rounded bg-slate-800 overflow-hidden ' + (best ? 'h-2' : 'h-1')}>
+                    <div className="h-full rounded" style={{ width: p + '%', background: best ? sideColor(i) : '#475569' }} />
+                  </div>
+                  <span className={'w-10 shrink-0 text-right tabular-nums ' + (best ? 'text-sm font-semibold text-slate-100' : 'text-xs text-slate-500')}>{Math.round(p)}%</span>
+                </div>
+              )
+            })}
+            {e.fallback && <div className="text-[10px] text-amber-400/80">no designated ride, using support cards</div>}
+          </div>
+        )
+      })))}
+
+      {head('Top strides')}
+      {row('stride', 'Stride deck', S.map((s) => {
+        const e = s.stride
+        if (!e || e.rows.length === 0) return <span className="text-xs text-slate-500">No stride deck</span>
+        return (
+          <div className="space-y-0.5">
+            {e.rows.slice(0, 6).map((r) => (
+              <div key={r.name} className="flex items-center justify-between gap-2">
+                <CardPreview name={r.name} className="truncate text-slate-200">{r.name}</CardPreview>
+                <span className="tabular-nums shrink-0 text-xs text-slate-500">{e.pool ? Math.round((r.decks / e.pool) * 100) : 0}%</span>
+              </div>
+            ))}
+          </div>
+        )
+      }))}
+
+      <p className="col-span-3 text-[11px] text-slate-500 mt-3">
+        Icons show average copies per deck, and a part-filled circle is a fraction of a copy. Bars show the chance that one drive check reveals that trigger, from a 50-card deck. Strength is out of 10. The trend compares each deck's share{lat ? ' in ' + lat.year : ''} with its share overall in this scope.
+      </p>
     </div>
+    </Mock>
   )
 }
 
@@ -1497,15 +1738,13 @@ export default function SetsPage({ meta, byNumber, goSet, onZoom, navCollapsed }
           <Mock live title="2. Deck shape" note="Trigger composition, staple triggers, and grade curve for the selected scope or archetype.">
             <DeckShape impact={impact} scope={statsScope} arch={statsArch} />
           </Mock>
-          <Mock title="3. Drive check odds" note="Chance of hitting at least one trigger on a drive check. Interactive.">
-            <DriveOdds />
+          <Mock live title="3. Drive check odds" note="Chance of hitting a trigger on a drive check, starting from the selected deck's real trigger count. Interactive.">
+            <DriveOdds key={statsScope + '|' + statsArch} impact={impact} scope={statsScope} arch={statsArch} />
           </Mock>
-          <Mock title="4. Ride lines" note="Most-run unit at each grade for each archetype.">
-            <RideLines scope={statsScope + '|' + statsArch} />
+          <Mock live title="4. Ride lines" note="Most likely ride line for the selected archetype, or for the top archetypes when none is picked.">
+            <RideLines impact={impact} scope={statsScope} arch={statsArch} />
           </Mock>
-          <Mock title="5. Deck compare" note="Pick two archetypes to compare shared and unique cards.">
-            <DeckCompare scope={statsScope} />
-          </Mock>
+          <DeckCompare key={statsScope + '|' + statsArch} impact={impact} scope={statsScope} arch={statsArch} />
         </>
       )}
     </div>
