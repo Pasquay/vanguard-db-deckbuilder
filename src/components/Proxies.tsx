@@ -265,7 +265,7 @@ export default function Proxies({ decks, initialId, byNumber }: Props) {
   const base: Item[] = useMemo(() => {
     if (!deck) return []
     const out: Item[] = []
-    for (const [num, n] of Object.entries(deck.main)) {
+    for (const [num, n] of [...Object.entries(deck.main), ...Object.entries(deck.g_zone ?? {})]) {
       const c = byNumber.get(num)
       if (!c) continue
       for (let i = 0; i < n; i++) out.push({ key: `${num}#${i}`, card: c })
@@ -347,7 +347,7 @@ export default function Proxies({ decks, initialId, byNumber }: Props) {
   const fitW = pw - 16
   const fitH = ph - 16
   const overflows = needW > fitW + 1e-6 || needH > fitH + 1e-6
-  const missing = deck ? Object.keys(deck.main).filter((num) => !byNumber.get(num)).length : 0
+  const missing = deck ? [...Object.keys(deck.main), ...Object.keys(deck.g_zone ?? {})].filter((num) => !byNumber.get(num)).length : 0
 
   const dpis = items.map((it) => {
     const w = natW[fullUrl(it.card)]

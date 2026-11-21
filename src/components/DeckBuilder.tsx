@@ -59,6 +59,8 @@ export default function DeckBuilder({ cards, deck, onChange, onZoom }: Props) {
   const [copied, setCopied] = useState(false)
   const [showPaste, setShowPaste] = useState(false)
   const [pasteText, setPasteText] = useState('')
+  const [showExport, setShowExport] = useState(false)
+  const [exportLabels, setExportLabels] = useState(true)
   const fileRef = useRef<HTMLInputElement>(null)
   const [poolF, setPoolF] = useState({ clan: '', nation: '', grade: '', ct: '', trig: '', set: '', era: '', rarity: '' })
   const byNumber = useMemo(() => new Map(cards.map((c) => [c.card_number, c])), [cards])
@@ -246,12 +248,22 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
   const starter = deck.starter ? byNumber.get(deck.starter) : undefined
   const preview = hovered ?? starter ?? sortedDeck[0]?.c ?? null
 
+  const exportCode = (c: CardRecord) => c.card_number.replace('/', '-').replace(/(EN|JP)$/, '')
+  const exportLine = (c: CardRecord, n: number) => n + 'x ' + exportCode(c) + ' ' + c.name
   const deckText = () => {
-    const lines = [`# ${deck.name} (${format.label}, ${deck.region}, ${eff.label})`]
-    if (starter) lines.push(`START: 1x ${starter.name} [${starter.card_number}]`)
-    for (const { c, n } of sortedDeck) lines.push(`${n}x ${c.name} [${c.card_number}]`)
-    for (const { c, n } of sortedG) lines.push(`${n}x ${c.name} [${c.card_number}]`)
-    return lines.join('\n')
+    const out: string[] = []
+    if (exportLabels) {
+      if (starter) out.push('Starting Vanguard', exportLine(starter, 1), '')
+      const mainRows = sortedDeck
+        .map(({ c, n }) => ({ c, n: starter && c.card_number === starter.card_number ? n - 1 : n }))
+        .filter((r) => r.n > 0)
+      out.push('Main Deck', ...mainRows.map(({ c, n }) => exportLine(c, n)))
+      if (sortedG.length > 0) out.push('', 'G Zone', ...sortedG.map(({ c, n }) => exportLine(c, n)))
+    } else {
+      out.push(...sortedDeck.map(({ c, n }) => exportLine(c, n)))
+      out.push(...sortedG.map(({ c, n }) => exportLine(c, n)))
+    }
+    return out.join('\n')
   }
   const copyText = async () => {
     try {
@@ -382,7 +394,7 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
       <span className={`font-semibold px-2 py-1 rounded ${errors.length ? 'bg-red-500/15 text-red-300' : warns.length ? 'bg-amber-400/15 text-amber-200' : 'bg-emerald-500/15 text-emerald-300'}`}>
         {total}/{format.mainSize}{gMax > 0 || gTotal > 0 ? ` + G ${gTotal}/${gMax}` : ''} {errors.length ? `· ${errors.length} error${errors.length > 1 ? 's' : ''}` : warns.length ? `· ${warns.length} warning${warns.length > 1 ? 's' : ''}` : '· legal'}
       </span>
-      <button onClick={copyText} title="Copy deck list as text" className="px-2 py-1.5 rounded border border-slate-700 hover:border-slate-500">{copied ? 'Copied!' : 'Copy list'}</button>
+      <button onClick={() => setShowExport(true)} title="Export the deck list" className="px-2 py-1.5 rounded border border-slate-700 hover:border-slate-500">Export</button>
       <button onClick={() => { setPasteText(''); setShowPaste(true) }} title="Paste a deck list to import" className="px-2 py-1.5 rounded border border-slate-700 hover:border-slate-500">Paste list</button>
       <input ref={fileRef} type="file" accept=".txt,.json" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void importFile(f); e.target.value = '' }} />
       {importMsg && <span className="text-xs text-slate-400">{importMsg}</span>}
@@ -694,10 +706,12 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
 
         <div className="flex flex-col min-h-0 border border-slate-800 rounded-lg p-3 bg-slate-950/50 overflow-y-auto thin-scroll text-sm shrink-0" style={{ width: previewW }}>
           {preview ? (
-            <div className="mb-2 rounded-xl overflow-hidden border border-slate-800 bg-black">
-              <CardImg src={fullUrl(preview)} alt={preview.name} loading="eager" onClick={() => onZoom(preview)} className="w-full cursor-zoom-in" />
-              <div className="text-sm font-semibold mt-1 truncate">{preview.name}</div>
-              <div className="text-xs text-slate-500">{hovered ? 'hovering' : starter ? 'starter' : 'first card'} · {preview.card_number}</div>
+            <div className="mb-2 shrink-0">
+              <div className="rounded-xl overflow-hidden border border-slate-800 bg-black">
+                <CardImg src={fullUrl(preview)} alt={preview.name} loading="eager" onClick={() => onZoom(preview)} className="w-full cursor-zoom-in" />
+              </div>
+              <div className="text-sm font-semibold mt-1.5 px-1 truncate">{preview.name}</div>
+              <div className="text-xs text-slate-500 px-1">{hovered ? 'hovering' : starter ? 'starter' : 'first card'} · {preview.card_number}</div>
             </div>
           ) : (
             <div className="text-xs text-slate-500 mb-2">Hover any card to preview it here.</div>
@@ -727,6 +741,28 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
           ))}
         </div>
       </div>
+      {showExport && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-6" onClick={() => setShowExport(false)}>
+          <div className="w-full max-w-lg rounded-xl border border-slate-700 bg-slate-950 p-4" onClick={(e) => e.stopPropagation()}>
+            <div className="text-sm font-bold mb-1">Export deck list</div>
+            <div className="text-xs text-slate-500 mb-3">One card per line, e.g. <span className="text-slate-300">4x BT01-001 Blaster Blade</span>.</div>
+            <label className="flex items-center gap-2 text-sm text-slate-300 mb-3 cursor-pointer">
+              <input type="checkbox" checked={exportLabels} onChange={(e) => setExportLabels(e.target.checked)} className="accent-amber-400" />
+              Label the starting vanguard and G units
+            </label>
+            <textarea readOnly value={deckText()} rows={14} className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-xs font-mono outline-none" />
+            <div className="flex gap-2 mt-3">
+              <button
+                onClick={() => { void copyText().then(() => setTimeout(() => setShowExport(false), 700)) }}
+                className="flex-1 py-2 rounded bg-amber-400 text-white text-sm font-bold hover:brightness-110"
+              >
+                {copied ? 'Copied!' : 'Copy to clipboard'}
+              </button>
+              <button onClick={() => setShowExport(false)} className="px-4 py-2 rounded border border-slate-700 text-sm">Close</button>
+            </div>
+          </div>
+        </div>
+      )}
       {showPaste && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-6" onClick={() => setShowPaste(false)}>
           <div className="w-full max-w-lg rounded-xl border border-slate-700 bg-slate-950 p-4" onClick={(e) => e.stopPropagation()}>
