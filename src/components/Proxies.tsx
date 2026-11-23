@@ -222,18 +222,19 @@ export default function Proxies({ decks, initialId, byNumber }: Props) {
   const [dragKey, setDragKey] = useState<string | null>(null)
   const [insert, setInsert] = useState<{ idx: number; side: 'before' | 'after' } | null>(null)
   const [mouse, setMouse] = useState<{ x: number; y: number } | null>(null)
+  const [offsetY, setOffsetY] = useState<number>(ls.shiftDown ?? 12)
 
   useEffect(() => {
     saveProxySettings({
       pageSize, customPw, customPh, pageOrient, rows, cols, order,
       cardPreset, cardW, cardH, rotation, guides, guideColor, thick,
       tickLen, dashLen, gapLen, dashCount, guideOn, bleedOn, vigOn,
-      bleed, bright, contrast, saturate, vigStr, vigReach, targetDpi, zoom,
+      bleed, bright, contrast, saturate, vigStr, vigReach, targetDpi, zoom, shiftDown: offsetY,
     })
   }, [pageSize, customPw, customPh, pageOrient, rows, cols, order,
       cardPreset, cardW, cardH, rotation, guides, guideColor, thick,
       tickLen, dashLen, gapLen, dashCount, guideOn, bleedOn, vigOn,
-      bleed, bright, contrast, saturate, vigStr, vigReach, targetDpi, zoom])
+      bleed, bright, contrast, saturate, vigStr, vigReach, targetDpi, zoom, offsetY])
   
   const deck = decks.find((d) => d.id === deckId) ?? null
 
@@ -346,7 +347,7 @@ export default function Proxies({ decks, initialId, byNumber }: Props) {
   const needH = rows * ch
   const fitW = pw - 16
   const fitH = ph - 16
-  const overflows = needW > fitW + 1e-6 || needH > fitH + 1e-6
+  const overflows = needW > fitW + 1e-6 || needH + offsetY > fitH + 1e-6
   const missing = deck ? [...Object.keys(deck.main), ...Object.keys(deck.g_zone ?? {})].filter((num) => !byNumber.get(num)).length : 0
 
   const dpis = items.map((it) => {
@@ -469,6 +470,7 @@ export default function Proxies({ decks, initialId, byNumber }: Props) {
           </div>
           <Stepper label="Rows" value={rows} set={setRows} min={1} max={6} />
           <Stepper label="Cols" value={cols} set={setCols} min={1} max={6} />
+          <SliderRow label="Shift down" value={offsetY} set={setOffsetY} min={0} max={40} step={0.5} unit="mm" />
           <div className={`text-xs ${overflows ? 'text-red-300' : 'text-slate-500'}`}>
             Grid {Math.round(needW)}×{Math.round(needH)}mm on {Math.round(fitW)}×{Math.round(fitH)}mm printable
             {overflows ? ' — overflows the page, reduce rows/cols or card size.' : ' — fits.'}
@@ -674,8 +676,8 @@ export default function Proxies({ decks, initialId, byNumber }: Props) {
             {pages.map((cells, pi) => (
               <div key={pi}>
                 <div className="text-xs text-slate-500 mb-1">Page {pi + 1}/{pages.length}</div>
-                <div className="proxy-preview-page mx-auto overflow-hidden" style={{ width: `${pw}mm`, zoom }}>
-                  <div className="grid relative mx-auto" style={{ width: `${needW}mm`, gridTemplateColumns: `repeat(${cols}, ${cw}mm)`, gridAutoRows: `${ch}mm`, margin: '8mm auto' }}>
+                <div className="proxy-preview-page mx-auto overflow-hidden" style={{ width: pw + 'mm', height: ph + 'mm', zoom }}>
+                  <div className="grid relative mx-auto" style={{ width: `${needW}mm`, gridTemplateColumns: `repeat(${cols}, ${cw}mm)`, gridAutoRows: `${ch}mm`, margin: (8 + offsetY) + 'mm auto 8mm' }}>
                     {cells.map((it, li) => cell(it, pi * perPage + li, true, 'pv'))}
                     <GridLines cols={cols} rows={rows} cw={cw} ch={ch} style={effGuides} color={guideColor} thick={thick} len={tickLen} count={dashCount} dash={dashLen} gap={gapLen} />
                   </div>
@@ -698,7 +700,7 @@ export default function Proxies({ decks, initialId, byNumber }: Props) {
       {createPortal(
         <div id="proxy-print-root">
           {pages.map((cells, pi) => (
-            <div key={pi} style={{ width: `${pw}mm`, height: `${ph}mm`, padding: '8mm', background: '#fff', pageBreakAfter: pi < pages.length - 1 ? 'always' : 'auto' }}>
+            <div key={pi} style={{ width: `${pw}mm`, height: `${ph}mm`, padding: (8 + offsetY) + 'mm 8mm 8mm', background: '#fff', pageBreakAfter: pi < pages.length - 1 ? 'always' : 'auto' }}>
               <div className="grid relative mx-auto" style={{ width: `${needW}mm`, gridTemplateColumns: `repeat(${cols}, ${cw}mm)`, gridAutoRows: `${ch}mm`, justifyContent: 'center' }}>
                 {cells.map((it, li) => cell(it, pi * perPage + li, false, 'pr'))}
                 <GridLines cols={cols} rows={rows} cw={cw} ch={ch} style={effGuides} color={guideColor} thick={thick} len={tickLen} count={dashCount} dash={dashLen} gap={gapLen} />
