@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { CardRecord } from '../lib/types.ts'
 import { thumbUrl, fullUrl } from '../lib/types.ts'
 import CardImg from './CardImg.tsx'
-import { IconCopy, IconPrinter, IconTrash } from './icons.tsx'
+import { IconCopy, IconPrinter, IconTrash, IconChevronDown, IconChevronRight } from './icons.tsx'
 import { deckCover, type SavedDeck } from './DeckBuilder.tsx'
 import type { IndexMeta } from '../lib/types.ts'
 
@@ -417,7 +417,10 @@ function PreconsList({ byNumber, navCollapsed, onOpen, onZoom }: {
   const [view, setView] = useState<'grid' | 'list'>('grid')
   const [clanFilter, setClanFilter] = useState<Set<string>>(new Set())
   const [clanOpen, setClanOpen] = useState(false)
-  const [groupBy, setGroupBy] = useState<'none' | 'clan' | 'era'>('none')
+  const [groupBy, setGroupBy] = useState<'none' | 'clan' | 'era'>('era')
+  const [sortBy, setSortBy] = useState<'default' | 'name' | 'clan' | 'set'>('default')
+  const [sortAsc, setSortAsc] = useState(true)
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
   const [modal, setModal] = useState<PreconRecord | null>(null)
   const [previewZoom, setPreviewZoom] = useState<CardRecord | null>(null)
 
@@ -441,7 +444,15 @@ function PreconsList({ byNumber, navCollapsed, onOpen, onZoom }: {
 
   const filtered = precons.filter((d) => d.kind === officialKind)
   const clans = [...new Set(filtered.map((d) => d.clan ?? '').filter(Boolean))].sort()
-  const clanFiltered = filtered.filter((d) => clanFilter.size === 0 || (d.clan != null && clanFilter.has(d.clan)))
+  const clanFilteredBase = filtered.filter((d) => clanFilter.size === 0 || (d.clan != null && clanFilter.has(d.clan)))
+  const clanFiltered = sortBy === 'default'
+    ? (sortAsc ? clanFilteredBase : [...clanFilteredBase].reverse())
+    : [...clanFilteredBase].sort((a, b) => {
+        const cmp = sortBy === 'name' ? a.name.localeCompare(b.name, undefined, { numeric: true })
+          : sortBy === 'clan' ? (a.clan ?? '').localeCompare(b.clan ?? '') || a.name.localeCompare(b.name)
+          : a.set.localeCompare(b.set, undefined, { numeric: true }) || a.name.localeCompare(b.name)
+        return sortAsc ? cmp : -cmp
+      })
 
   const groups = useMemo(() => {
     if (groupBy === 'clan') {
@@ -466,6 +477,7 @@ function PreconsList({ byNumber, navCollapsed, onOpen, onZoom }: {
   }, [clanFiltered, groupBy])
 
   const flat = useMemo(() => groups.flatMap((g) => g.items), [groups])
+  const toggleGroup = (k: string) => setCollapsedGroups((prev) => { const n = new Set(prev); if (n.has(k)) n.delete(k); else n.add(k); return n })
   const stepModal = (dir: 1 | -1) => {
     if (!modal || flat.length < 2) return
     const i = flat.findIndex((d) => d.id === modal.id)
@@ -562,21 +574,38 @@ function PreconsList({ byNumber, navCollapsed, onOpen, onZoom }: {
             <option value="clan">Group: clan</option>
             <option value="era">Group: era</option>
           </select>
+          <select value={sortBy} onChange={(e) => { setSortBy(e.target.value as typeof sortBy); setSortAsc(true) }} className="text-sm bg-slate-900 border border-slate-700 rounded px-2 py-1">
+            <option value="default">Sort: default</option>
+            <option value="name">Sort: name</option>
+            <option value="clan">Sort: clan</option>
+            <option value="set">Sort: set</option>
+          </select>
+          <button onClick={() => setSortAsc((v) => !v)} title={sortAsc ? 'Ascending' : 'Descending'} className="w-7 h-7 flex items-center justify-center rounded border border-slate-700 text-slate-300 hover:border-amber-400 hover:text-amber-400 text-base">
+            {sortAsc ? '↑' : '↓'}
+          </button>
         </div>
       </div>
 
       {clanFiltered.length === 0 ? (
         <div className="text-slate-500 text-sm text-center mt-16">No decks yet for this category.</div>
       ) : (
-        groups.map((g) => (
-          <div key={g.key || 'all'} className="mb-4">
-            {g.key && <div className="text-sm font-semibold text-amber-200 uppercase tracking-wider mb-1.5">{g.key} <span className="text-slate-500 normal-case">({g.items.length})</span></div>}
-            {view === 'list'
-              ? <div className="grid gap-2">{g.items.map(row)}</div>
-              : <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(${navCollapsed ? 6 : 5}, minmax(0, 1fr))` }}>{g.items.map(tile)}</div>
-            }
-          </div>
-        ))
+        groups.map((g) => {
+          const isOpen = !collapsedGroups.has(g.key)
+          return (
+            <div key={g.key || 'all'} className="mb-4">
+              {g.key && (
+                <button onClick={() => toggleGroup(g.key)} className="flex items-center gap-2 text-base font-semibold text-amber-200 mb-2 hover:text-amber-100">
+                  {isOpen ? <IconChevronDown className="w-4 h-4" /> : <IconChevronRight className="w-4 h-4" />}
+                  {g.key} <span className="text-slate-500 font-normal text-sm">({g.items.length})</span>
+                </button>
+              )}
+              {isOpen && (view === 'list'
+                ? <div className="grid gap-2">{g.items.map(row)}</div>
+                : <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(${navCollapsed ? 6 : 5}, minmax(0, 1fr))` }}>{g.items.map(tile)}</div>
+              )}
+            </div>
+          )
+        })
       )}
 
       {modal && <DeckModal deck={modal} byNumber={byNumber} splitStarter onZoom={onZoom} onStep={stepModal} position={`${flat.findIndex((d) => d.id === modal.id) + 1} / ${flat.length}`} onClose={() => setModal(null)} onAddToDeck={(d) => { onOpen(d) }} />}
@@ -607,6 +636,9 @@ function MyDecksList({ decks, byNumber, meta, onOpen, onProxy, onNew, onDuplicat
   const [clanFilter, setClanFilter] = useState<Set<string>>(new Set())
   const [clanOpen, setClanOpen] = useState(false)
   const [groupBy, setGroupBy] = useState<'none' | 'clan' | 'era'>('era')
+  const [sortBy, setSortBy] = useState<'name' | 'clan' | 'modified' | 'cards'>('name')
+  const [sortAsc, setSortAsc] = useState(true)
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
 
   useEffect(() => {
     if (!clanOpen) return
@@ -633,16 +665,26 @@ function MyDecksList({ decks, byNumber, meta, onOpen, onProxy, onNew, onDuplicat
     return true
   })
 
+  const sorted = [...filtered].sort((a, b) => {
+    const cmp = sortBy === 'name' ? a.name.localeCompare(b.name, undefined, { numeric: true })
+      : sortBy === 'clan' ? deckMainClan(a, byNumber).localeCompare(deckMainClan(b, byNumber)) || a.name.localeCompare(b.name)
+      : sortBy === 'modified' ? (a.updatedAt ?? 0) - (b.updatedAt ?? 0)
+      : Object.values(a.main).reduce((s, n) => s + n, 0) - Object.values(b.main).reduce((s, n) => s + n, 0)
+    return sortAsc ? cmp : -cmp
+  })
+
   const groups = useMemo(() => {
-    if (groupBy === 'none') return [{ key: '', items: filtered }]
+    if (groupBy === 'none') return [{ key: '', items: sorted }]
     const m = new Map<string, SavedDeck[]>()
-    for (const d of filtered) {
+    for (const d of sorted) {
       const k = groupBy === 'clan' ? deckMainClan(d, byNumber) : deckEra(d, meta)
       if (!m.has(k)) m.set(k, [])
       m.get(k)!.push(d)
     }
     return [...m.entries()].map(([key, items]) => ({ key, items })).sort((a, b) => a.key.localeCompare(b.key))
-  }, [filtered, groupBy, byNumber])
+  }, [sorted, groupBy, byNumber, meta])
+
+  const toggleGroup = (k: string) => setCollapsedGroups((prev) => { const n = new Set(prev); if (n.has(k)) n.delete(k); else n.add(k); return n })
 
   const deckTotal = (d: SavedDeck) => Object.values(d.main).reduce((s, n) => s + n, 0)
 
@@ -691,10 +733,10 @@ function MyDecksList({ decks, byNumber, meta, onOpen, onProxy, onNew, onDuplicat
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search decks…"
-          className="bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-sm outline-none focus:border-amber-400 w-48"
+          className="bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-sm outline-none focus:border-amber-400 flex-1 min-w-[12rem]"
         />
-        <button onClick={onNew} className="text-sm px-3 py-1.5 rounded-lg bg-amber-400 text-white font-semibold">+ New deck</button>
-        <div className="ml-auto flex items-center gap-2">
+        <button onClick={onNew} className="text-sm px-3 py-1.5 rounded-lg bg-amber-400 text-white font-semibold shrink-0 whitespace-nowrap">+ New deck</button>
+        <div className="flex items-center gap-2 shrink-0">
           <div className="flex rounded overflow-hidden border border-slate-700 text-sm">
             {(['grid', 'list'] as const).map((v) => (
               <button key={v} onClick={() => setView(v)} className={`px-2.5 py-1 capitalize ${view === v ? 'bg-amber-400 text-white font-semibold' : 'text-slate-300 hover:bg-slate-800'}`}>{v}</button>
@@ -722,17 +764,35 @@ function MyDecksList({ decks, byNumber, meta, onOpen, onProxy, onNew, onDuplicat
             <option value="clan">Group: main clan</option>
             <option value="era">Group: era</option>
           </select>
+          <select value={sortBy} onChange={(e) => { const v = e.target.value as typeof sortBy; setSortBy(v); setSortAsc(v !== 'modified') }} className="text-sm bg-slate-900 border border-slate-700 rounded px-2 py-1">
+            <option value="name">Sort: name</option>
+            <option value="clan">Sort: main clan</option>
+            <option value="modified">Sort: last modified</option>
+            <option value="cards">Sort: card count</option>
+          </select>
+          <button onClick={() => setSortAsc((v) => !v)} title={sortAsc ? 'Ascending' : 'Descending'} className="w-7 h-7 flex items-center justify-center rounded border border-slate-700 text-slate-300 hover:border-amber-400 hover:text-amber-400 text-base">
+            {sortAsc ? '↑' : '↓'}
+          </button>
         </div>
       </div>
       {decks.length === 0 && <div className="text-sm text-slate-500">No decks yet.</div>}
-      {groups.map((g) => (
-        <div key={g.key || 'all'} className="mb-3">
-          {g.key && <div className="text-sm font-semibold text-amber-200 uppercase tracking-wider mb-1.5">{g.key} <span className="text-slate-500 normal-case">({g.items.length})</span></div>}
-          {view === 'list'
-            ? <div className="grid gap-2">{g.items.map(row)}</div>
-            : <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))' }}>{g.items.map(tile)}</div>}
-        </div>
-      ))}
+      {groups.map((g) => {
+        const isOpen = !collapsedGroups.has(g.key)
+        return (
+          <div key={g.key || 'all'} className="mb-3">
+            {g.key && (
+              <button onClick={() => toggleGroup(g.key)} className="flex items-center gap-2 text-base font-semibold text-amber-200 mb-2 hover:text-amber-100">
+                {isOpen ? <IconChevronDown className="w-4 h-4" /> : <IconChevronRight className="w-4 h-4" />}
+                {g.key} <span className="text-slate-500 font-normal text-sm">({g.items.length})</span>
+              </button>
+            )}
+            {isOpen && (view === 'list'
+              ? <div className="grid gap-2">{g.items.map(row)}</div>
+              : <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))' }}>{g.items.map(tile)}</div>
+            )}
+          </div>
+        )
+      })}
       <div className="text-xs text-slate-600 mt-3">Tip: mark a deck's Vanguard with the VG button in the Deck Builder. ★ sets the starting Vanguard.</div>
     </>
   )

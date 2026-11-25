@@ -48,6 +48,76 @@ function CheckList({ title, options, active, onToggle, defaultOpen }: {
   )
 }
 
+function CheckDropdown({ title, options, active, onToggle, onClear }: {
+  title: string; options: (string | number)[]; active: (string | number)[]; onToggle: (v: string | number) => void; onClear: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [q, setQ] = useState('')
+  if (!options.length) return null
+  const matches = options.filter((o) => active.includes(o) || String(o).toLowerCase().includes(q.trim().toLowerCase()))
+  const selCount = matches.filter((o) => active.includes(o)).length
+  const shown = [...matches.filter((o) => active.includes(o)), ...matches.filter((o) => !active.includes(o))]
+  return (
+    <div className="mb-3">
+      <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">{title}</div>
+      <button
+        onClick={() => { setOpen((v) => !v); setQ('') }}
+        className="w-full h-8 px-2 flex items-center justify-between gap-2 text-sm rounded border border-slate-700 text-slate-300 hover:border-slate-500"
+      >
+        <span className="truncate">{active.length === 0 ? 'All' : `${active.length} selected`}</span>
+        <span className="text-xs shrink-0">{open ? '▴' : '▾'}</span>
+      </button>
+      {!open && active.length > 0 && (
+        <div className="mt-1 space-y-1">
+          {active.map((o) => (
+            <button
+              key={String(o)}
+              onClick={() => onToggle(o)}
+              title="Click to remove"
+              className="w-full h-7 px-2 flex items-center justify-between gap-2 text-sm rounded-r border-l-2 border-amber-400 bg-amber-400/10 text-amber-200 hover:bg-amber-400/20"
+            >
+              <span className="truncate">{String(o)}</span>
+              <span className="shrink-0 text-xs text-slate-400">✕</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {open && (
+        <div className="mt-1 rounded border border-slate-700 max-h-64 overflow-y-auto thin-scroll">
+          <div className="sticky top-0 z-10 bg-slate-950 p-1.5 flex items-center gap-1.5 border-b border-slate-800">
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder={`Search ${title.toLowerCase()}…`}
+              autoFocus
+              className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-sm outline-none focus:border-amber-400"
+            />
+            {active.length > 0 && (
+              <button onClick={onClear} className="shrink-0 text-xs text-amber-300 hover:text-amber-200 px-1">Clear</button>
+            )}
+          </div>
+          <div>
+            {shown.map((o, i) => {
+              const on = active.includes(o)
+              return (
+                <button
+                  key={String(o)}
+                  onClick={() => onToggle(o)}
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 text-sm text-left border-b last:border-b-0 ${i === selCount - 1 ? 'border-slate-600' : 'border-slate-800'} ${on ? 'bg-amber-400/10 text-amber-200 font-semibold' : 'text-slate-300 hover:bg-slate-800'}`}
+                >
+                  <span className="truncate">{String(o)}</span>
+                  {on && <span className="shrink-0 text-amber-300">✓</span>}
+                </button>
+              )
+            })}
+            {shown.length === 0 && <div className="text-sm text-slate-500 px-3 py-2">No matches</div>}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 const GridCard = memo(({ c, selected, onSelect, onZoom, onAdd }: {
   c: CardRecord; selected: boolean; onSelect: (c: CardRecord) => void; onZoom: (c: CardRecord, list: CardRecord[]) => void; onAdd?: (c: CardRecord) => void
 }) => {
@@ -302,8 +372,9 @@ export default function Searcher({ cards, meta, selected, onSelect, onZoom, onAd
               )
             })}
           </div>
-          <CheckList title="Clan" options={meta.clans} active={f.clans} onToggle={(v) => toggleIn('clans', String(v))} />
-          <CheckList title="Nation" options={meta.nations} active={f.nations} onToggle={(v) => toggleIn('nations', String(v))} />
+          <CheckDropdown title="Clan" options={meta.clans} active={f.clans} onToggle={(v) => toggleIn('clans', String(v))} onClear={() => set({ clans: [] })} />
+          <CheckDropdown title="Nation" options={meta.nations} active={f.nations} onToggle={(v) => toggleIn('nations', String(v))} onClear={() => set({ nations: [] })} />
+          <CheckDropdown title="Card type" options={meta.card_types} active={f.card_types} onToggle={(v) => toggleIn('card_types', String(v))} onClear={() => set({ card_types: [] })} />
           <div className="mb-3">
             <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">Grade</div>
             <div className="flex flex-wrap gap-1">
@@ -318,11 +389,10 @@ export default function Searcher({ cards, meta, selected, onSelect, onZoom, onAd
               ))}
             </div>
           </div>
-          <CheckList title="Card type" options={meta.card_types} active={f.card_types} onToggle={(v) => toggleIn('card_types', String(v))} />
           <CheckList title="Trigger" options={meta.trigger_types} active={f.trigger_types} onToggle={(v) => toggleIn('trigger_types', String(v))} />
-          <CheckList title="Rarity" options={meta.rarities} active={f.rarities} onToggle={(v) => toggleIn('rarities', String(v))} />
+          <CheckDropdown title="Rarity" options={meta.rarities} active={f.rarities} onToggle={(v) => toggleIn('rarities', String(v))} onClear={() => set({ rarities: [] })} />
           {activeFilterCount > 0 && (
-            <button onClick={() => setF({ ...EMPTY_FILTERS, query: f.query })} className="text-sm text-amber-300 hover:text-amber-200 mb-2">
+            <button onClick={() => setF({ ...EMPTY_FILTERS, query: f.query })} className="w-full h-8 px-2 mb-2 text-sm rounded border bg-amber-400 text-white border-amber-400 font-bold">
               Clear all filters ({activeFilterCount})
             </button>
           )}

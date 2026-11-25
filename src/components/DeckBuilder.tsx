@@ -61,6 +61,7 @@ export default function DeckBuilder({ cards, deck, onChange, onZoom }: Props) {
   const [pasteText, setPasteText] = useState('')
   const [showExport, setShowExport] = useState(false)
   const [exportLabels, setExportLabels] = useState(true)
+  const [exportNames, setExportNames] = useState(true)
   const fileRef = useRef<HTMLInputElement>(null)
   const [poolF, setPoolF] = useState({ clan: '', nation: '', grade: '', ct: '', trig: '', set: '', era: '', rarity: '' })
   const byNumber = useMemo(() => new Map(cards.map((c) => [c.card_number, c])), [cards])
@@ -249,7 +250,7 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
   const preview = hovered ?? starter ?? sortedDeck[0]?.c ?? null
 
   const exportCode = (c: CardRecord) => c.card_number.replace('/', '-').replace(/(EN|JP)$/, '')
-  const exportLine = (c: CardRecord, n: number) => n + 'x ' + exportCode(c) + ' ' + c.name
+  const exportLine = (c: CardRecord, n: number) => n + 'x ' + exportCode(c) + (exportNames ? ' ' + c.name : '')
   const deckText = () => {
     const out: string[] = []
     if (exportLabels) {
@@ -288,7 +289,7 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
     importText(text, file.name)
   }
 
-  const importText = (text: string, _sourceName: string) => {
+  const importText = (text: string, _sourceName: string, mode: 'replace' | 'add' = 'replace') => {
     setImportMsg(null)
     const errors: string[] = []
     // JSON backup format vs plain decklist text (sniffed, not by filename).
@@ -309,28 +310,42 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
             else errors.push(`Unknown card: ${num}`)
           }
         }
-        patch({
-          name: typeof j.name === 'string' ? j.name : deck.name,
-          formatId: typeof j.formatId === 'string' ? j.formatId : deck.formatId,
-          main, starter, g_zone: gz,
-          cover: typeof j.cover === 'string' && byNumber.has(j.cover) ? j.cover : null,
-        })
+        if (mode === 'add') {
+          const mm = { ...deck.main }
+          for (const [k, v] of Object.entries(main)) mm[k] = (mm[k] ?? 0) + v
+          const gg = { ...(deck.g_zone ?? {}) }
+          for (const [k, v] of Object.entries(gz)) gg[k] = (gg[k] ?? 0) + v
+          patch({ main: mm, g_zone: gg, starter: deck.starter ?? starter })
+        } else {
+          patch({
+            name: typeof j.name === 'string' ? j.name : deck.name,
+            formatId: typeof j.formatId === 'string' ? j.formatId : deck.formatId,
+            main, starter, g_zone: gz,
+            cover: typeof j.cover === 'string' && byNumber.has(j.cover) ? j.cover : null,
+          })
+        }
         setImportMsg(errors.length ? `Imported with ${errors.length} skipped (${errors.slice(0, 3).join('; ')})` : 'Deck imported.')
       } catch (e) {
         setImportMsg(`Import failed: ${e instanceof Error ? e.message : e}`)
       }
       return
     }
-    // TXT format (our export: "# Name", "START: 1x Name [NUM]", "Nx Name [NUM]")
+    // Text lists: our export (with or without names / section labels) and the older "Nx Name [NUM]" format.
+    const addMode = mode === 'add'
+    const norm = (s: string) => s.trim().toUpperCase().replace(/\//g, '-').replace(/(EN|JP)$/, '')
+    const byCode = new Map<string, CardRecord>()
     const byName = new Map<string, CardRecord>()
     for (const c of cards) {
+      const code = norm(c.card_number)
+      if (!byCode.has(code) || c.card_number.endsWith(deck.region)) byCode.set(code, c)
       const k = c.name.toLowerCase()
       if (!byName.has(k)) byName.set(k, c)
     }
     const main: { [k: string]: number } = {}
-    let starter: string | null = null
     const gz: { [k: string]: number } = {}
+    let starter: string | null = null
     let name: string | null = null
+    let section: 'main' | 'starter' | 'g' = 'main'
     for (const raw of text.split(/\r?\n/)) {
       const line = raw.trim()
       if (!line) continue
@@ -339,19 +354,43 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
         if (m && !name) name = m[1]
         continue
       }
-      const m = /^(?:START:\s*)?(\d+)\s*x\s*(.+?)(?:\s*\[([^\]]+)\])?\s*$/i.exec(line)
+      const hdr = /^(starting vanguard|starter|main deck|g zone)\s*:?$/i.exec(line)
+      if (hdr) {
+        const h = hdr[1].toLowerCase()
+        section = h === 'g zone' ? 'g' : h === 'main deck' ? 'main' : 'starter'
+        continue
+      }
+      const m = /^(START:\s*)?(\d+)\s*x\s*(.+)$/i.exec(line)
       if (!m) { errors.push(`Skipped: ${line.slice(0, 40)}`); continue }
-      const n = parseInt(m[1], 10)
-      const num = (m[3] ?? '').toUpperCase()
-      const c = (num && byNumber.get(num)) || byName.get(m[2].toLowerCase())
-      if (!c) { errors.push(`Unknown card: ${m[2].slice(0, 40)}`); continue }
-      if (/^START:/i.test(line)) starter = c.card_number
-      else if (c.card_type === 'G Unit') gz[c.card_number] = (gz[c.card_number] ?? 0) + n
-      else main[c.card_number] = (main[c.card_number] ?? 0) + n
+      const n = parseInt(m[2], 10)
+      const rest = m[3].trim()
+      const br = /\[([^\]]+)\]/.exec(rest)
+      const first = rest.split(/\s+/)[0]
+      const c = (br && (byNumber.get(br[1].toUpperCase()) ?? byCode.get(norm(br[1]))))
+        || byCode.get(norm(first))
+        || byName.get(rest.replace(/\s*\[[^\]]*\]\s*$/, '').toLowerCase())
+      if (!c) { errors.push(`Unknown card: ${rest.slice(0, 40)}`); continue }
+      if (m[1] || section === 'starter') {
+        starter = c.card_number
+        main[c.card_number] = (main[c.card_number] ?? 0) + n
+      } else if (c.card_type === 'G Unit' || section === 'g') {
+        gz[c.card_number] = (gz[c.card_number] ?? 0) + n
+      } else {
+        main[c.card_number] = (main[c.card_number] ?? 0) + n
+      }
     }
-    patch({ ...(name ? { name } : {}), main, starter, g_zone: gz })
-    const total = Object.values(main).reduce((s, x) => s + x, 0)
-    setImportMsg(`Imported ${total} cards${starter ? ' + starter' : ''}.${errors.length ? ` ${errors.length} line(s) skipped.` : ''}`)
+    const nextMain: { [k: string]: number } = addMode ? { ...deck.main } : {}
+    for (const [k, v] of Object.entries(main)) nextMain[k] = (nextMain[k] ?? 0) + v
+    const nextG: { [k: string]: number } = addMode ? { ...(deck.g_zone ?? {}) } : {}
+    for (const [k, v] of Object.entries(gz)) nextG[k] = (nextG[k] ?? 0) + v
+    patch({
+      ...(name && !addMode ? { name } : {}),
+      main: nextMain,
+      g_zone: nextG,
+      starter: addMode ? (deck.starter ?? starter) : starter,
+    })
+    const count = Object.values(main).reduce((s, x) => s + x, 0) + Object.values(gz).reduce((s, x) => s + x, 0)
+    setImportMsg(`${addMode ? 'Added' : 'Imported'} ${count} cards${starter && !addMode ? ' + starter' : ''}.${errors.length ? ` ${errors.length} line(s) skipped.` : ''}`)
   }
 
   const stepper = (num: string, n: number) => (
@@ -395,7 +434,7 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
         {total}/{format.mainSize}{gMax > 0 || gTotal > 0 ? ` + G ${gTotal}/${gMax}` : ''} {errors.length ? `· ${errors.length} error${errors.length > 1 ? 's' : ''}` : warns.length ? `· ${warns.length} warning${warns.length > 1 ? 's' : ''}` : '· legal'}
       </span>
       <button onClick={() => setShowExport(true)} title="Export the deck list" className="px-2 py-1.5 rounded border border-slate-700 hover:border-slate-500">Export</button>
-      <button onClick={() => { setPasteText(''); setShowPaste(true) }} title="Paste a deck list to import" className="px-2 py-1.5 rounded border border-slate-700 hover:border-slate-500">Paste list</button>
+      <button onClick={() => { setPasteText(''); setShowPaste(true) }} title="Paste a deck list to import" className="px-2 py-1.5 rounded border border-slate-700 hover:border-slate-500">Import</button>
       <input ref={fileRef} type="file" accept=".txt,.json" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void importFile(f); e.target.value = '' }} />
       {importMsg && <span className="text-xs text-slate-400">{importMsg}</span>}
       <button onClick={() => { if (confirm('Clear this deck?')) patch({ main: {}, g_zone: {}, starter: null, cover: null }) }} title="Clear this deck" className="px-2 py-1.5 rounded bg-red-500/15 text-red-300 border border-red-900/30 hover:bg-red-500/25 font-semibold">Clear</button>
@@ -750,6 +789,10 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
               <input type="checkbox" checked={exportLabels} onChange={(e) => setExportLabels(e.target.checked)} className="accent-amber-400" />
               Label the starting vanguard and G units
             </label>
+            <label className="flex items-center gap-2 text-sm text-slate-300 mb-3 cursor-pointer">
+              <input type="checkbox" checked={exportNames} onChange={(e) => setExportNames(e.target.checked)} className="accent-amber-400" />
+              Include card names
+            </label>
             <textarea readOnly value={deckText()} rows={14} className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-xs font-mono outline-none" />
             <div className="flex gap-2 mt-3">
               <button
@@ -766,22 +809,30 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
       {showPaste && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-6" onClick={() => setShowPaste(false)}>
           <div className="w-full max-w-lg rounded-xl border border-slate-700 bg-slate-950 p-4" onClick={(e) => e.stopPropagation()}>
-            <div className="text-sm font-bold mb-1">Paste deck list</div>
-            <div className="text-xs text-slate-500 mb-2">One card per line: <span className="text-slate-300">4x Blaster Blade [BT01/002EN]</span> (card numbers optional, names matched first-printing).</div>
+            <div className="text-sm font-bold mb-1">Import deck list</div>
+            <div className="text-xs text-slate-500 mb-2">One card per line, e.g. <span className="text-slate-300">4x BT01-001</span> or <span className="text-slate-300">4x BT01-001 King of Knights, Alfred</span>. "Starting Vanguard", "Main Deck" and "G Zone" headings are optional. Names alone also work.</div>
             <textarea
               value={pasteText}
               onChange={(e) => setPasteText(e.target.value)}
               rows={12}
               autoFocus
-              placeholder={'# My Deck\nSTART: 1x Barcgal [BT01/003EN]\n4x Blaster Blade [BT01/002EN]\n…'}
+              placeholder={'Starting Vanguard\n1x BT05-016\n\nMain Deck\n4x BT01-001\n4x BT01-S02\n…'}
               className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-xs font-mono outline-none focus:border-amber-400"
             />
             <div className="flex gap-2 mt-3">
               <button
-                onClick={() => { setShowPaste(false); if (pasteText.trim()) importText(pasteText, 'pasted list') }}
+                onClick={() => { setShowPaste(false); if (pasteText.trim()) importText(pasteText, 'pasted list', 'replace') }}
+                title="Replace the whole current deck with the pasted cards"
                 className="flex-1 py-2 rounded bg-amber-400 text-white text-sm font-bold hover:brightness-110"
               >
                 Import
+              </button>
+              <button
+                onClick={() => { setShowPaste(false); if (pasteText.trim()) importText(pasteText, 'pasted list', 'add') }}
+                title="Add the pasted cards to the current deck"
+                className="flex-1 py-2 rounded border border-slate-700 text-sm font-bold hover:border-amber-400"
+              >
+                Add cards
               </button>
               <button onClick={() => setShowPaste(false)} className="px-4 py-2 rounded border border-slate-700 text-sm">Cancel</button>
             </div>
