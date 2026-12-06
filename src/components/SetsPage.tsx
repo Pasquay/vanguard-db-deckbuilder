@@ -3,9 +3,10 @@ import type { ReactNode } from 'react'
 import type { CardRecord, IndexMeta, SetInfo } from '../lib/types.ts'
 import { thumbUrl } from '../lib/types.ts'
 import CardImg from './CardImg.tsx'
+import { useSettings } from '../lib/settings.tsx'
 import { IconChevronDown, IconChevronRight } from './icons.tsx'
 
-const KIND_ORDER = ['Booster', 'Extra Booster', 'Character Booster', 'Comic Booster', 'Fighters Collection', 'Deck', 'Promo', 'Event Promo', 'Other']
+const KIND_ORDER = ['Booster', 'Extra Booster', 'Clan Booster', 'Character Booster', 'Fighters Collection', 'Deck', 'Promo', 'Event Promo', 'Other']
 
 type Section = 'sets' | 'meta' | 'stats'
 type Scope = 'overall' | string
@@ -899,8 +900,9 @@ function DeckShape({ impact, scope, arch }: { impact: ImpactFile | null; scope: 
 function DriveOdds({ impact, scope, arch }: { impact: ImpactFile | null; scope: Scope; arch: string }) {
   const shape = impact?.scopes[scope]?.deck_shape?.[arch]
   const avgTriggers = shape ? Object.values(shape.triggers).reduce((n, v) => n + v.copies, 0) / shape.decks : 16
-  const [triggers, setTriggers] = useState(Math.min(16, Math.max(0, Math.round(avgTriggers))))
-  const [cards, setCards] = useState(50)
+  const ds = useSettings().settings.sets
+  const [triggers, setTriggers] = useState(ds.driveTriggers > 0 ? ds.driveTriggers : Math.min(16, Math.max(0, Math.round(avgTriggers))))
+  const [cards, setCards] = useState(Math.max(ds.driveCards, triggers))
   const twin = atLeastOne(triggers, cards, 2)
   const triple = atLeastOne(triggers, cards, 3)
   return (
@@ -1504,17 +1506,30 @@ function SetPicker({ eras, impact, scope, onChange }: {
 }
 
 export default function SetsPage({ meta, byNumber, goSet, onZoom, navCollapsed }: Props) {
-  const [section, setSection] = useState<Section>('sets')
+  const { settings } = useSettings()
+  const st = settings.sets
+  const [section, setSection] = useState<Section>(() => {
+    if (st.startWith === 'last') {
+      try {
+        const v = localStorage.getItem('vg-sets-tab-v1')
+        if (v === 'sets' || v === 'meta' || v === 'stats') return v
+      } catch { /* storage unavailable */ }
+    }
+    return st.startTab
+  })
+  useEffect(() => {
+    try { localStorage.setItem('vg-sets-tab-v1', section) } catch { /* ignore */ }
+  }, [section])
   const [metaScope, setMetaScope] = useState<Scope>('overall')
   const [statsScope, setStatsScope] = useState<Scope>('overall')
   const [statsArch, setStatsArch] = useState('')
-  const [windowKey, setWindowKey] = useState<WindowKey>('all')
-  const [view, setView] = useState<'cards' | 'rows'>('cards')
+  const [windowKey, setWindowKey] = useState<WindowKey>(st.metaWindow)
+  const [view, setView] = useState<'cards' | 'rows'>(st.setsView)
   const [setsScope, setSetsScope] = useState<Scope>('overall')
-  const [impactOpen, setImpactOpen] = useState(true)
-  const [otherOpen, setOtherOpen] = useState(false)
-  const [openEras, setOpenEras] = useState<Set<string>>(new Set(meta.eras.map((e) => e.name)))
-  const [openKinds, setOpenKinds] = useState<Set<string>>(new Set(meta.eras.flatMap((e) => e.sets.map((s) => `${e.name}::${s.kind}`))))
+  const [impactOpen, setImpactOpen] = useState(st.impactOpen === 'open')
+  const [otherOpen, setOtherOpen] = useState(st.otherOpen === 'open')
+  const [openEras, setOpenEras] = useState<Set<string>>(new Set(st.erasOpen === 'open' ? meta.eras.map((e) => e.name) : []))
+  const [openKinds, setOpenKinds] = useState<Set<string>>(new Set(st.erasOpen === 'open' ? meta.eras.flatMap((e) => e.sets.map((s) => `${e.name}::${s.kind}`)) : []))
 
   useMemo(() => {
     const m = new Map<string, CardRecord>()

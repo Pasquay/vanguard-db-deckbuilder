@@ -1,7 +1,12 @@
 import { useMemo, useState, memo, useRef, useEffect, useCallback } from 'react'
 import type { CardRecord, Filters, GroupBy, IndexMeta, SortKey, ViewMode } from '../lib/types.ts'
-import { EMPTY_FILTERS, cardMatches, groupKey, sortCards, thumbUrl, KIND_ORDER } from '../lib/types.ts'
+import { EMPTY_FILTERS, cardMatches, groupKey, sortCards, thumbUrl, KIND_ORDER, defaultSortDir, hideReprints } from '../lib/types.ts'
+import type { SortDir } from '../lib/types.ts'
 import { distribute } from '../lib/types.ts'
+import { useSettings } from '../lib/settings.tsx'
+import { loadLast, saveLast } from '../lib/presets.ts'
+import type { LastState, SearchState } from '../lib/presets.ts'
+import PresetMenu from './PresetMenu.tsx'
 import { renderSkill as rsx } from '../lib/skill.tsx'
 import CardImg from './CardImg.tsx'
 import { IconChevronDown, IconChevronRight } from './icons.tsx'
@@ -13,8 +18,12 @@ interface Props {
   onSelect: (c: CardRecord) => void
   onZoom: (c: CardRecord, list: CardRecord[]) => void
   onAdd?: (c: CardRecord) => void
+  /** tells each + button whether adding is fine, past the copy limit on warn (red), or blocked at the limit (greyed). */
+  addState?: (c: CardRecord) => 'ok' | 'over' | 'block'
   preset?: { era?: string; set?: string } | null
   compact?: boolean
+  /** Preset editor mode: start from this state and report every change. Hides presets and remembers nothing. */
+  editor?: { initial: SearchState; onChange: (s: SearchState) => void }
 }
 
 function CheckList({ title, options, active, onToggle, defaultOpen }: {
@@ -48,26 +57,35 @@ function CheckList({ title, options, active, onToggle, defaultOpen }: {
   )
 }
 
-function CheckDropdown({ title, options, active, onToggle, onClear }: {
+export function CheckDropdown({ title, options, active, onToggle, onClear, popover }: {
   title: string; options: (string | number)[]; active: (string | number)[]; onToggle: (v: string | number) => void; onClear: () => void
+  /** Toolbar style: a small button that opens a floating list instead of a full-width block. */
+  popover?: 'left' | 'right'
 }) {
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState('')
+  const boxRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open || !popover) return
+    const close = (e: MouseEvent) => { if (!boxRef.current?.contains(e.target as Node)) setOpen(false) }
+    window.addEventListener('mousedown', close)
+    return () => window.removeEventListener('mousedown', close)
+  }, [open, popover])
   if (!options.length) return null
   const matches = options.filter((o) => active.includes(o) || String(o).toLowerCase().includes(q.trim().toLowerCase()))
   const selCount = matches.filter((o) => active.includes(o)).length
   const shown = [...matches.filter((o) => active.includes(o)), ...matches.filter((o) => !active.includes(o))]
   return (
-    <div className="mb-3">
-      <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">{title}</div>
+    <div ref={boxRef} className={popover ? 'relative w-44' : 'mb-3'}>
+      {!popover && <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">{title}</div>}
       <button
         onClick={() => { setOpen((v) => !v); setQ('') }}
         className="w-full h-8 px-2 flex items-center justify-between gap-2 text-sm rounded border border-slate-700 text-slate-300 hover:border-slate-500"
       >
-        <span className="truncate">{active.length === 0 ? 'All' : `${active.length} selected`}</span>
+        <span className="truncate">{popover ? `${title}: ` : ''}{active.length === 0 ? 'All' : `${active.length} selected`}</span>
         <span className="text-xs shrink-0">{open ? '▴' : '▾'}</span>
       </button>
-      {!open && active.length > 0 && (
+      {!popover && !open && active.length > 0 && (
         <div className="mt-1 space-y-1">
           {active.map((o) => (
             <button
@@ -83,7 +101,7 @@ function CheckDropdown({ title, options, active, onToggle, onClear }: {
         </div>
       )}
       {open && (
-        <div className="mt-1 rounded border border-slate-700 max-h-64 overflow-y-auto thin-scroll">
+        <div className={`mt-1 rounded border border-slate-700 max-h-64 overflow-y-auto thin-scroll ${popover ? `absolute top-full z-30 w-60 bg-slate-950 shadow-xl ${popover === 'right' ? 'right-0' : 'left-0'}` : ''}`}>
           <div className="sticky top-0 z-10 bg-slate-950 p-1.5 flex items-center gap-1.5 border-b border-slate-800">
             <input
               value={q}
@@ -118,26 +136,34 @@ function CheckDropdown({ title, options, active, onToggle, onClear }: {
   )
 }
 
-const GridCard = memo(({ c, selected, onSelect, onZoom, onAdd }: {
+type ZoomOn = 'single' | 'double' | 'none'
+type AddState = 'ok' | 'over' | 'block'
+const addBtn = (s: AddState | undefined, ok: string) =>
+  s === 'block' ? 'bg-slate-800 text-slate-600 cursor-not-allowed' : s === 'over' ? 'bg-red-950 text-red-300 ring-1 ring-inset ring-red-500/70 hover:bg-red-900' : ok
+
+const GridCard = memo(({ c, selected, onSelect, onZoom, onAdd, addState, showLabel, zoomOn }: { addState?: AddState
   c: CardRecord; selected: boolean; onSelect: (c: CardRecord) => void; onZoom: (c: CardRecord, list: CardRecord[]) => void; onAdd?: (c: CardRecord) => void
+  showLabel: boolean; zoomOn: ZoomOn
 }) => {
   return (
     <div
       key={c.card_number}
-      onDoubleClick={() => onZoom(c, [])}
+      onDoubleClick={zoomOn === 'double' ? () => onZoom(c, []) : undefined}
       className={`group/tile relative rounded overflow-hidden cursor-pointer ${selected ? 'ring-2 ring-amber-400' : 'ring-1 ring-slate-800 hover:ring-amber-400/60'}`}
       title={`${c.name} — ${c.card_number}`}
     >
-      <div className="relative w-full aspect-[50/73] bg-black" onClick={() => { onSelect(c); onZoom(c, []) }}>
+      <div className="relative w-full aspect-[50/73] bg-black" onClick={() => { onSelect(c); if (zoomOn === 'single') onZoom(c, []) }}>
         <CardImg src={thumbUrl(c)} alt={c.name} className="w-full h-full object-contain" />
         <div className="absolute inset-0 bg-black/0 group-hover/tile:bg-black/50 transition-colors" />
-        <div className="absolute bottom-0 left-0 right-0 px-1 py-0.5 bg-black/60 text-white text-[10px] font-medium flex items-center gap-1 min-w-0">
-          <span className="truncate min-w-0">{c.name}</span>
-          <span className="shrink-0 text-slate-400 ml-auto">{c.card_number.replace(/EN$/i, '')}</span>
-        </div>
+        {showLabel && (
+          <div className="absolute bottom-0 left-0 right-0 px-1 py-0.5 bg-black/60 text-white text-[10px] font-medium flex items-center gap-1 min-w-0">
+            <span className="truncate min-w-0">{c.name}</span>
+            <span className="shrink-0 text-slate-400 ml-auto">{c.card_number.replace(/EN$/i, '')}</span>
+          </div>
+        )}
         {onAdd && (
           <div className="absolute inset-0 hidden group-hover/tile:flex items-end justify-center pb-6 pointer-events-none">
-            <button onClick={(e) => { e.stopPropagation(); onAdd(c) }} title="Add to deck" className="h-5 px-1.5 rounded bg-black/70 text-white hover:bg-amber-400 text-[10px] font-bold leading-none pointer-events-auto">+ Add</button>
+            <button disabled={addState === 'block'} onClick={(e) => { e.stopPropagation(); if (addState !== 'block') onAdd(c) }} title={addState === 'block' ? 'At the copy limit' : addState === 'over' ? 'Over the copy limit: this makes the deck illegal' : 'Add to deck'} className={`h-5 px-1.5 rounded text-[10px] font-bold leading-none pointer-events-auto ${addBtn(addState, 'bg-black/70 text-white hover:bg-amber-400')}`}>+ Add</button>
           </div>
         )}
       </div>
@@ -145,13 +171,15 @@ const GridCard = memo(({ c, selected, onSelect, onZoom, onAdd }: {
   )
 })
 
-const CompressedCard = memo(({ c, selected, onSelect, onZoom, onAdd }: {
+const CompressedCard = memo(({ c, selected, onSelect, onZoom, onAdd, addState, zoomOn }: { addState?: AddState
   c: CardRecord; selected: boolean; onSelect: (c: CardRecord) => void; onZoom: (c: CardRecord, list: CardRecord[]) => void; onAdd?: (c: CardRecord) => void
+  zoomOn: ZoomOn
 }) => {
   return (
     <div
       key={c.card_number}
-      onClick={() => onSelect(c)}
+      onClick={() => { onSelect(c); if (zoomOn === 'single') onZoom(c, []) }}
+      onDoubleClick={zoomOn === 'double' ? () => onZoom(c, []) : undefined}
       className={`flex items-center gap-3 px-2 py-1.5 rounded-lg border cursor-pointer ${selected ? 'border-amber-400 bg-slate-900' : 'border-slate-800/60 hover:border-slate-600 bg-slate-900/40'}`}
     >
       <CardImg src={thumbUrl(c)} alt="" onClick={(e) => { e.stopPropagation(); onZoom(c, []) }} className="w-10 h-14 object-cover rounded cursor-zoom-in bg-slate-800" />
@@ -160,7 +188,7 @@ const CompressedCard = memo(({ c, selected, onSelect, onZoom, onAdd }: {
         <div className="text-xs text-slate-500 truncate">{c.card_number} · {c.clan ?? c.nation} · {STAT(c)}</div>
       </div>
       {onAdd
-        ? <button onClick={(e) => { e.stopPropagation(); onAdd(c) }} className="text-sm px-2.5 py-1 rounded bg-slate-800 hover:bg-amber-400 hover:text-white font-semibold">+ Add</button>
+        ? <button disabled={addState === 'block'} onClick={(e) => { e.stopPropagation(); if (addState !== 'block') onAdd(c) }} className={`text-sm px-2.5 py-1 rounded font-semibold ${addBtn(addState, 'bg-slate-800 hover:bg-amber-400 hover:text-white')}`}>+ Add</button>
         : <button onClick={(e) => { e.stopPropagation(); onZoom(c, []) }} className="text-xs text-slate-400 hover:text-white px-1">zoom</button>}
     </div>
   )
@@ -171,25 +199,68 @@ const STAT = (c: CardRecord) =>
   [c.grade !== null ? `G${c.grade}` : '', c.power ? `${c.power}` : '', c.card_type === 'Trigger Unit' ? (c.trigger_type ? `${c.trigger_type}` : 'Trigger') : '']
     .filter(Boolean).join(' · ')
 
-export default function Searcher({ cards, meta, selected, onSelect, onZoom, onAdd, preset, compact }: Props) {
-  const [f, setF] = useState<Filters>({
+export default function Searcher({ cards, meta, selected, onSelect, onZoom, onAdd, addState, preset, compact, editor }: Props) {
+  const { settings } = useSettings()
+  const dflt = settings.cardDb
+  const remember = !compact && !editor && !preset
+  // Where this page starts: the preset being edited, the last session, or the page defaults.
+  const [seed] = useState<Partial<LastState> | null>(() =>
+    editor ? { ...editor.initial, showFilters: true } : remember && dflt.rememberState === 'last' ? loadLast() : null)
+  const [f, setF] = useState<Filters>(seed?.filters ?? {
     ...EMPTY_FILTERS,
     eras: preset?.era ? [preset.era] : [],
     sets: preset?.set ? [preset.set] : [],
   })
-  const [view, setView] = useState<ViewMode>(compact ? 'compressed' : 'grid')
-  const [group, setGroup] = useState<GroupBy>('none')
-  const [sort, setSort] = useState<SortKey>('set')
-  const [gridCols, setGridCols] = useState(6)
-  const [stackCols, setStackCols] = useState(2)
-  const [showFilters, setShowFilters] = useState(false)
+  const [view, setView] = useState<ViewMode>(compact ? 'compressed' : seed?.view ?? dflt.view)
+  const [group, setGroup] = useState<GroupBy>(seed?.group ?? dflt.group)
+  const [sort, setSort] = useState<SortKey>(seed?.sort ?? dflt.sort)
+  const forcedDir: SortDir | null = compact || dflt.sortDir === 'default' ? null : dflt.sortDir
+  const [dirOverride, setDirOverride] = useState<SortDir | null>(seed ? (seed.sortDir ?? null) : forcedDir)
+  const sortDir: SortDir = dirOverride ?? defaultSortDir(sort)
+  const searchScope = compact ? 'all' : settings.searchScope
+  const hideAlt = !compact && settings.hideAltPrints
+  const [gridCols, setGridCols] = useState(seed?.gridCols ?? dflt.gridCols)
+  const [stackCols, setStackCols] = useState(seed?.stackCols ?? dflt.stackCols)
+  const [showFilters, setShowFilters] = useState(seed?.showFilters ?? (!compact && dflt.filtersOpen))
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [collapsedStacks, setCollapsedStacks] = useState<Set<string>>(new Set())
-  const [filterW, setFilterW] = useState(232)
+  const [filterW, setFilterW] = useState(seed?.filterW ?? dflt.filterWidth)
   const [resizingFilters, setResizingFilters] = useState(false)
-  const [openSets, setOpenSets] = useState(true)
-  const [openSetKinds, setOpenSetKinds] = useState<Set<string>>(new Set())
-  const [openEraFilters, setOpenEraFilters] = useState<Set<string>>(new Set())
+  const [openSets, setOpenSets] = useState(dflt.setSectionOpen)
+  const [openSetKinds, setOpenSetKinds] = useState<Set<string>>(() => {
+    const s = new Set<string>()
+    if (dflt.setListOpen === 'all') for (const e of meta.eras) for (const x of e.sets) s.add(`${e.name}::${x.kind}`)
+    return s
+  })
+  const [openEraFilters, setOpenEraFilters] = useState<Set<string>>(
+    () => new Set(dflt.setListOpen === 'collapsed' ? [] : meta.eras.map((e) => e.name)),
+  )
+  const zoomOn = compact ? 'none' : dflt.zoomOn
+
+  // Remember where you were, so "Start where I left off" can bring it back.
+  useEffect(() => {
+    if (!remember) return
+    const t = setTimeout(
+      () => saveLast({ filters: f, group, sort, sortDir: dirOverride, view, gridCols, stackCols, showFilters, filterW }),
+      300,
+    )
+    return () => clearTimeout(t)
+  }, [remember, f, group, sort, dirOverride, view, gridCols, stackCols, showFilters, filterW])
+
+  // Preset editor: tell the dialog about every change.
+  useEffect(() => {
+    editor?.onChange({ filters: f, group, sort, sortDir: dirOverride })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [f, group, sort, dirOverride])
+
+  /** Load a preset: replaces the current filters, search, grouping and sorting. */
+  const applyState = (st: SearchState) => {
+    setF(st.filters)
+    setGroup(st.group)
+    setCollapsed(new Set())
+    setSort(st.sort)
+    setDirOverride(st.sortDir)
+  }
 
   const startFilterResize = (e: React.MouseEvent) => {
     e.preventDefault()
@@ -222,22 +293,23 @@ export default function Searcher({ cards, meta, selected, onSelect, onZoom, onAd
   }, [f])
 
   const results = useMemo(() => {
-    const r = cards.filter((c) => cardMatches(c, debouncedF))
-    return sortCards(r, sort)
-  }, [cards, debouncedF, sort])
+    const matched = cards.filter((c) => cardMatches(c, debouncedF, searchScope))
+    const r = hideAlt ? hideReprints(matched) : matched
+    return sortCards(r, sort, sortDir)
+  }, [cards, debouncedF, sort, sortDir, searchScope, hideAlt])
 
-  const [visibleCount, setVisibleCount] = useState(50)
+  const [visibleCount, setVisibleCount] = useState(dflt.pageSize)
   const sentinelRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    setVisibleCount(50)
+    setVisibleCount(dflt.pageSize)
   }, [results])
 
   useEffect(() => {
     const el = sentinelRef.current
     if (!el) return
     const observer = new IntersectionObserver(
-      ([entry]) => { if (entry.isIntersecting) setVisibleCount((n) => n + 50) },
+      ([entry]) => { if (entry.isIntersecting) setVisibleCount((n) => n + dflt.pageSize) },
       { threshold: 0.1 }
     )
     observer.observe(el)
@@ -321,11 +393,22 @@ export default function Searcher({ cards, meta, selected, onSelect, onZoom, onAd
         <>
         <div className="shrink-0 overflow-y-auto thin-scroll pr-2 mr-1" style={{ width: filterW }}>
           <div className="mb-3">
-            <button onClick={() => setOpenSets((v) => !v)} className="w-full flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1 hover:text-slate-200">
-              {openSets ? <IconChevronDown /> : <IconChevronRight />}
-              <span className="flex-1 text-left">Set</span>
-              {f.sets.length > 0 && <span className="text-amber-300">({f.sets.length})</span>}
-            </button>
+            <div className="flex items-center gap-2 mb-1 text-xs leading-none">
+              <button onClick={() => setOpenSets((v) => !v)} className="flex-1 min-w-0 flex items-center gap-1.5 font-semibold uppercase tracking-wider text-slate-400 hover:text-slate-200">
+                {openSets ? <IconChevronDown /> : <IconChevronRight />}
+                <span className="leading-none">Set</span>
+              </button>
+              {openSets && (openEraFilters.size > 0 || openSetKinds.size > 0) && (
+                <button
+                  onClick={() => { setOpenEraFilters(new Set()); setOpenSetKinds(new Set()) }}
+                  title="Collapse every era and set group"
+                  className="shrink-0 leading-none text-slate-500 hover:text-slate-200"
+                >
+                  Collapse all
+                </button>
+              )}
+              {f.sets.length > 0 && <span className="shrink-0 leading-none font-semibold text-amber-300">({f.sets.length})</span>}
+            </div>
             {openSets && meta.eras.map((e) => {
               const eraCodes = e.sets.map((s) => setKey(e.name, s))
               const eraTotal = e.sets.reduce((s, x) => s + x.count, 0)
@@ -412,6 +495,9 @@ export default function Searcher({ cards, meta, selected, onSelect, onZoom, onAd
           <button onClick={() => setShowFilters((s) => !s)} className="text-sm px-2 py-1.5 rounded border border-slate-700 text-slate-300 hover:border-slate-500">
             {showFilters ? 'Hide filters' : `Filters${activeFilterCount ? ` (${activeFilterCount})` : ''}`}
           </button>
+          {!compact && !editor && (
+            <PresetMenu cards={cards} meta={meta} current={{ filters: f, group, sort, sortDir: dirOverride }} onApply={applyState} />
+          )}
           <input
             value={f.query}
             onChange={(e) => set({ query: e.target.value })}
@@ -430,13 +516,20 @@ export default function Searcher({ cards, meta, selected, onSelect, onZoom, onAd
             <option value="set_code">Group: set</option>
             <option value="trigger_type">Group: trigger</option>
           </select>
-          <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)} className="text-sm bg-slate-900 border border-slate-700 rounded px-2 py-1.5" title="Sort by">
+          <select value={sort} onChange={(e) => { setSort(e.target.value as SortKey); setDirOverride(forcedDir) }} className="text-sm bg-slate-900 border border-slate-700 rounded px-2 py-1.5" title="Sort by">
             <option value="set">Sort: set</option>
             <option value="name">Sort: name</option>
             <option value="grade">Sort: grade</option>
             <option value="power">Sort: power</option>
             <option value="clan">Sort: clan</option>
           </select>
+          <button
+            onClick={() => setDirOverride(sortDir === 'asc' ? 'desc' : 'asc')}
+            className="text-sm bg-slate-900 border border-slate-700 hover:border-slate-500 rounded px-2.5 py-1.5 text-slate-200 w-20"
+            title={sortDir === 'asc' ? 'Ascending (A-Z, low to high). Click to reverse.' : 'Descending (Z-A, high to low). Click to reverse.'}
+          >
+            {sortDir === 'asc' ? '↑ Asc' : '↓ Desc'}
+          </button>
         </div>
         <div className="flex flex-wrap items-center gap-2 mb-2">
           <div className="flex rounded overflow-hidden border border-slate-700 text-sm">
@@ -491,8 +584,8 @@ export default function Searcher({ cards, meta, selected, onSelect, onZoom, onAd
                       {col.map((c, i) => (
                       <div
                         key={c.card_number}
-                        onClick={() => onSelect(c)}
-                        onDoubleClick={() => onZoom(c, results)}
+                        onClick={() => { onSelect(c); if (zoomOn === 'single') onZoom(c, results) }}
+                        onDoubleClick={zoomOn === 'double' ? () => onZoom(c, results) : undefined}
                         title={`${c.name} — ${c.card_number}`}
                         className={`relative rounded overflow-hidden border cursor-pointer bg-slate-900 ${selected?.card_number === c.card_number ? 'border-amber-400 ring-1 ring-amber-400 z-10' : 'border-slate-700 hover:border-slate-400 hover:z-10'}`}
                         style={{ marginTop: i === 0 ? 0 : -64, zIndex: 1 }}
@@ -503,7 +596,7 @@ export default function Searcher({ cards, meta, selected, onSelect, onZoom, onAd
                         {onAdd && (
                           <button
                             onClick={(e) => { e.stopPropagation(); onAdd(c) }}
-                            className="w-full text-xs py-0.5 bg-slate-800 hover:bg-amber-400 hover:text-white font-bold"
+                            disabled={addState?.(c) === 'block'} className={`w-full text-xs py-0.5 font-bold ${addBtn(addState?.(c), 'bg-slate-800 hover:bg-amber-400 hover:text-white')}`}
                           >
                             + Add
                           </button>
@@ -533,14 +626,14 @@ export default function Searcher({ cards, meta, selected, onSelect, onZoom, onAd
               {!collapsed.has(g.key) && view === 'grid' && (
                 <div className="grid gap-3 py-2" style={gridCols === 0 ? { gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))' } : { gridTemplateColumns: `repeat(${gridCols}, minmax(0, 1fr))` }}>
                   {g.items.map((c) => (
-                    <GridCard key={c.card_number} c={c} selected={isSelected(c)} onSelect={onSelect} onZoom={zoomInResults} onAdd={onAdd} />
+                    <GridCard key={c.card_number} c={c} selected={isSelected(c)} onSelect={onSelect} onZoom={zoomInResults} onAdd={onAdd} addState={addState?.(c)} showLabel={dflt.showLabels && settings.deckBuilder.poolNames} zoomOn={zoomOn} />
                   ))}
                 </div>
               )}
               {!collapsed.has(g.key) && view === 'compressed' && (
                 <div className="py-1 space-y-1">
                   {g.items.map((c) => (
-                    <CompressedCard key={c.card_number} c={c} selected={isSelected(c)} onSelect={onSelect} onZoom={zoomInResults} onAdd={onAdd} />
+                    <CompressedCard key={c.card_number} c={c} selected={isSelected(c)} onSelect={onSelect} onZoom={zoomInResults} onAdd={onAdd} addState={addState?.(c)} zoomOn={zoomOn} />
                   ))}
                 </div>
               )}
@@ -559,7 +652,8 @@ export default function Searcher({ cards, meta, selected, onSelect, onZoom, onAd
                     {g.items.map((c) => (
                       <tr
                         key={c.card_number}
-                        onClick={() => onSelect(c)}
+                        onClick={() => { onSelect(c); if (zoomOn === 'single') onZoom(c, results) }}
+                        onDoubleClick={zoomOn === 'double' ? () => onZoom(c, results) : undefined}
                         className={`border-b border-slate-800/50 cursor-pointer hover:bg-slate-900 ${selected?.card_number === c.card_number ? 'bg-slate-900' : ''}`}
                       >
                         <td className="py-1.5 pr-2 font-medium text-slate-100 max-w-44">
@@ -568,7 +662,7 @@ export default function Searcher({ cards, meta, selected, onSelect, onZoom, onAd
                         <td className="py-1.5 pr-2 text-slate-500 whitespace-nowrap">{c.card_number}</td>
                         <td className="py-1.5 pr-2 text-slate-300 whitespace-nowrap">{STAT(c)}{c.shield ? ` · 🛡${c.shield}` : ''}</td>
                         <td className="py-1.5 pr-2 text-slate-400 whitespace-nowrap">{c.clan ?? '—'} <span className="text-slate-600">/ {c.nation ?? '—'}</span></td>
-                        <td className="py-1.5 text-slate-300 leading-relaxed">{rsx(c.skill_text.length > 220 ? c.skill_text.slice(0, 220) + '…' : c.skill_text)}</td>
+                        <td className="py-1.5 text-slate-300 leading-relaxed">{rsx(dflt.tableTextLen > 0 && c.skill_text.length > dflt.tableTextLen ? c.skill_text.slice(0, dflt.tableTextLen) + '…' : c.skill_text)}</td>
                       </tr>
                     ))}
                   </tbody>

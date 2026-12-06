@@ -1,4 +1,4 @@
-export const KIND_ORDER = ['Booster', 'Extra Booster', 'Character Booster', 'Comic Booster', 'Fighters Collection', 'Deck', 'Promo', 'Event Promo', 'Other']
+export const KIND_ORDER = ['Booster', 'Extra Booster', 'Clan Booster', 'Character Booster', 'Fighters Collection', 'Deck', 'Promo', 'Event Promo', 'Other']
 
 export interface CardRecord {
   schema_version: string
@@ -105,8 +105,18 @@ function promoYear(code: string): number | null {
   return null
 }
 
-export function sortCards<T extends CardRecord>(arr: T[], sort: SortKey): T[] {
-  return [...arr].sort((a, b) => compareCards(a, b, sort))
+export type SortDir = 'asc' | 'desc'
+
+/** Natural direction of each sort key: grade and power list highest first, the rest A-Z / oldest first. */
+export function defaultSortDir(sort: SortKey): SortDir {
+  return sort === 'grade' || sort === 'power' ? 'desc' : 'asc'
+}
+
+/** Sort cards. `dir` is the true direction (asc = low to high / A-Z); omit it for the key's natural direction. */
+export function sortCards<T extends CardRecord>(arr: T[], sort: SortKey, dir?: SortDir): T[] {
+  const natural = defaultSortDir(sort)
+  const flip = (dir ?? natural) !== natural
+  return [...arr].sort((a, b) => (flip ? -1 : 1) * compareCards(a, b, sort))
 }
 
 export interface Filters {
@@ -177,7 +187,43 @@ export function normText(s: string | null | undefined): string {
   return (s ?? '').toLowerCase().replace(/[\[\]-]/g, ' ').replace(/\s+/g, ' ').trim()
 }
 
-export function cardMatches(c: CardRecord, f: Filters): boolean {
+export type SearchScope = 'name' | 'nameText' | 'all'
+
+/** Letter variants (-A, -B, -W ...), SGRs and SP cards. */
+export function isAltPrint(c: CardRecord): boolean {
+  const n = c.card_number
+  return /-(?:[A-Z]|SGR)$/i.test(n) || /\/SP\d/i.test(n) || /^(?:SP|SGR)$/i.test(c.rarity ?? '')
+}
+
+/** Series a card belongs to for reprint hiding: OG and G count as one, V and D are separate. */
+function printSeries(c: CardRecord): string {
+  if (/^V-/i.test(c.set_code) || /^V /.test(c.era)) return 'V'
+  if (/^D-/i.test(c.set_code) || /^D /.test(c.era)) return 'D'
+  return 'OG/G'
+}
+
+/** Lower = better print to keep: earliest era, then a regular (non-alt) print, then a non-promo, then lowest number. */
+function printRank(a: CardRecord, b: CardRecord): number {
+  return a.era_order - b.era_order
+    || Number(isAltPrint(a)) - Number(isAltPrint(b))
+    || Number(a.set_kind === 'Promo') - Number(b.set_kind === 'Promo')
+    || a.card_number.localeCompare(b.card_number)
+}
+
+/** Keep one print per card name and grade within each series (OG & G, V, D), the earliest one.
+    Works on the list you pass in, so a list already filtered to one set keeps that set's cards. */
+export function hideReprints<T extends CardRecord>(cards: T[]): T[] {
+  const key = (c: T) => `${printSeries(c)}|${normText(c.name)}|${c.grade ?? ''}`
+  const best = new Map<string, T>()
+  for (const c of cards) {
+    const k = key(c)
+    const cur = best.get(k)
+    if (!cur || printRank(c, cur) < 0) best.set(k, c)
+  }
+  return cards.filter((c) => best.get(key(c)) === c)
+}
+
+export function cardMatches(c: CardRecord, f: Filters, scope: SearchScope = 'all'): boolean {
   if (f.eras.length && !f.eras.includes(c.era)) return false
     if (f.sets.length) {
     const isPromo = c.set_kind === 'Promo' || c.set_kind === 'Event Promo'
@@ -191,11 +237,16 @@ export function cardMatches(c: CardRecord, f: Filters): boolean {
   if (f.rarities.length && !(c.rarity && f.rarities.includes(c.rarity))) return false
   const q = f.query.trim().toLowerCase()
   if (q) {
-    const hay = [
-      c.name, c.skill_text, c.flavor_text, c.clan, c.nation, c.race,
-      c.card_number, c.set_code, c.set_name, c.illustrator, c.skill_icons_raw,
-      c.card_type, c.trigger_type, c.rarity, c.regulation,
-    ]
+    const fields = scope === 'name'
+      ? [c.name, c.card_number]
+      : scope === 'nameText'
+        ? [c.name, c.card_number, c.skill_text]
+        : [
+          c.name, c.skill_text, c.flavor_text, c.clan, c.nation, c.race,
+          c.card_number, c.set_code, c.set_name, c.illustrator, c.skill_icons_raw,
+          c.card_type, c.trigger_type, c.rarity, c.regulation,
+        ]
+    const hay = fields
       .map(normText)
       .join(' | ')
     for (const tok of q.split(/\s+/)) {

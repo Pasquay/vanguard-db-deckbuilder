@@ -1,9 +1,11 @@
 import { useMemo, useRef, useState, useEffect } from 'react'
-import type { CardRecord, GroupBy, SortKey } from '../lib/types.ts'
-import { compareCards, fullUrl, groupKey, sortCards, thumbUrl } from '../lib/types.ts'
+import type { CardRecord, GroupBy, SortDir, SortKey } from '../lib/types.ts'
+import { EMPTY_FILTERS, cardMatches, compareCards, defaultSortDir, fullUrl, groupKey, hideReprints, sortCards, thumbUrl } from '../lib/types.ts'
 import CardImg from './CardImg.tsx'
 import { IconChevronDown, IconChevronRight, IconSliders, IconX } from './icons.tsx'
 import { BAN_PRESETS, FORMATS, presetDate, validateDeck, type Region, type Strictness } from '../lib/rules.ts'
+import { deckNameValues, fillName, resolveTypedName, todayISO } from '../lib/deckName.ts'
+import { useSettings } from '../lib/settings.tsx'
 
 export interface SavedDeck {
   id: string
@@ -20,6 +22,8 @@ export interface SavedDeck {
   cover?: string | null
   era?: string
   rarity?: string
+  /** Set while the deck is auto-named: the name template with {n} and {date} already filled in. Typing a name clears it. */
+  nameTemplate?: string
   updatedAt: number
 }
 
@@ -41,39 +45,57 @@ type DeckView = 'grid' | 'list'
 
 export default function DeckBuilder({ cards, deck, onChange, onZoom }: Props) {
   const [q, setQ] = useState('')
+  const [nameFocus, setNameFocus] = useState(false)
   const [debouncedQ, setDebouncedQ] = useState('')
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQ(q), 150)
     return () => clearTimeout(t)
   }, [q])
-  const [searchView, setSearchView] = useState<'compressed' | 'grid'>('grid')
-  const [poolSort, setPoolSort] = useState<SortKey>('set')
-  const [deckView, setDeckView] = useState<DeckView>('grid')
-  const [gridCols, setGridCols] = useState(4)
-  const [deckGroup, setDeckGroup] = useState<GroupBy>('grade')
-  const [deckSort, setDeckSort] = useState<SortKey>('grade')
+  // Starting values come from Settings > Page defaults > Deck Builder.
+  const { settings } = useSettings()
+  const dbs = settings.deckBuilder
+  const forcedDeckDir: SortDir | null = dbs.sortDir === 'default' ? null : dbs.sortDir
+  const forcedPoolDir: SortDir | null = dbs.poolSortDir === 'default' ? null : dbs.poolSortDir
+  const [searchView, setSearchView] = useState<'compressed' | 'grid'>(dbs.poolView)
+  const [poolSort, setPoolSort] = useState<SortKey>(dbs.poolSort)
+  const [poolDirOverride, setPoolDirOverride] = useState<SortDir | null>(forcedPoolDir)
+  const poolDir: SortDir = poolDirOverride ?? defaultSortDir(poolSort)
+  const [deckView, setDeckView] = useState<DeckView>(dbs.deckView)
+  const [gridCols, setGridCols] = useState(dbs.gridCols)
+  const [deckGroup, setDeckGroup] = useState<GroupBy>(dbs.group)
+  const [deckSort, setDeckSort] = useState<SortKey>(dbs.sort)
+  const [deckDirOverride, setDeckDirOverride] = useState<SortDir | null>(forcedDeckDir)
+  const deckDir: SortDir = deckDirOverride ?? defaultSortDir(deckSort)
   const [hovered, setHovered] = useState<CardRecord | null>(null)
-  const [showPoolFilters, setShowPoolFilters] = useState(false)
+  const [showPoolFilters, setShowPoolFilters] = useState(dbs.poolFiltersOpen)
   const [collapsedDeckGroups, setCollapsedDeckGroups] = useState<Set<string>>(new Set())
   const [importMsg, setImportMsg] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const [showPaste, setShowPaste] = useState(false)
   const [pasteText, setPasteText] = useState('')
   const [showExport, setShowExport] = useState(false)
-  const [exportLabels, setExportLabels] = useState(true)
-  const [exportNames, setExportNames] = useState(true)
+  const [exportLabels, setExportLabels] = useState(dbs.exportLabels)
+  const [exportNames, setExportNames] = useState(dbs.exportNames)
   const fileRef = useRef<HTMLInputElement>(null)
   const [poolF, setPoolF] = useState({ clan: '', nation: '', grade: '', ct: '', trig: '', set: '', era: '', rarity: '' })
   const byNumber = useMemo(() => new Map(cards.map((c) => [c.card_number, c])), [cards])
   const format = FORMATS.find((x) => x.id === deck.formatId) ?? FORMATS[0]
-  const [poolW, setPoolW] = useState(320)
-  const [previewW, setPreviewW] = useState(300)
+  const [poolW, setPoolW] = useState(Math.max(360, dbs.poolWidth))
+  const [previewW, setPreviewW] = useState(dbs.previewWidth)
   const dragLeft = useRef<{ startX: number; startW: number } | null>(null)
   const dragRight = useRef<{ startX: number; startW: number } | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
 
   const patch = (p: Partial<SavedDeck>) => onChange({ ...deck, ...p, updatedAt: Date.now() })
   const eff = presetDate(deck.region, deck.asOfPreset ?? 'custom', deck.asOf)
+
+  // Auto-named decks: keep the name in step with the starter, vanguard, format and region until you rename it.
+  useEffect(() => {
+    if (!deck.nameTemplate) return
+    const name = fillName(deck.nameTemplate, deckNameValues(deck, byNumber, format.label))
+    if (name !== deck.name) patch({ name })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deck.nameTemplate, deck.cover, deck.starter, deck.main, deck.g_zone, deck.formatId, deck.region, byNumber])
 
   const poolOpts = useMemo(() => {
     const u = (fn: (c: CardRecord) => string | null) => [...new Set(cards.map(fn).filter((x): x is string => !!x))].sort()
@@ -91,13 +113,11 @@ export default function DeckBuilder({ cards, deck, onChange, onZoom }: Props) {
   const poolActive = Object.values(poolF).filter(Boolean).length
 
   const searchResults = useMemo(() => {
-    const needle = debouncedQ.trim().toLowerCase()
+    const needle = debouncedQ.trim()
     let r = cards
     if (needle) {
-      r = r.filter((c) =>
-        [c.name, c.skill_text, c.clan, c.nation, c.race, c.card_number, c.set_code]
-          .filter(Boolean).join(' ').toLowerCase().includes(needle),
-      )
+      const sf = { ...EMPTY_FILTERS, query: needle }
+      r = r.filter((c) => cardMatches(c, sf, settings.searchScope))
     }
     if (poolF.clan) r = r.filter((c) => c.clan === poolF.clan)
     if (poolF.nation) r = r.filter((c) => c.nation === poolF.nation)
@@ -107,17 +127,18 @@ export default function DeckBuilder({ cards, deck, onChange, onZoom }: Props) {
     if (poolF.set) r = r.filter((c) => c.set_code === poolF.set)
     if (poolF.era) r = r.filter((c) => c.era === poolF.era)
     if (poolF.rarity) r = r.filter((c) => c.rarity === poolF.rarity)
-    return sortCards(r, poolSort).slice(0, 150)
-  }, [cards, debouncedQ, poolF, poolSort])
+    if (settings.hideAltPrints) r = hideReprints(r)
+    return sortCards(r, poolSort, poolDir).slice(0, 150)
+  }, [cards, debouncedQ, poolF, poolSort, poolDir, settings.searchScope, settings.hideAltPrints])
 
-  const [poolVisible, setPoolVisible] = useState(50)
+  const [poolVisible, setPoolVisible] = useState(dbs.poolPageSize)
 const poolSentinelRef = useRef<HTMLDivElement>(null)
 
 useEffect(() => {
   const onMove = (e: MouseEvent) => {
     if (dragLeft.current) {
       const delta = e.clientX - dragLeft.current.startX
-      setPoolW(Math.max(220, Math.min(600, dragLeft.current.startW + delta)))
+      setPoolW(Math.max(360, Math.min(600, dragLeft.current.startW + delta)))
     }
     if (dragRight.current) {
       const delta = e.clientX - dragRight.current.startX
@@ -138,13 +159,13 @@ useEffect(() => {
   }
 }, [])
 
-useEffect(() => { setPoolVisible(50) }, [searchResults])
+useEffect(() => { setPoolVisible(dbs.poolPageSize) }, [searchResults])
 
 useEffect(() => {
   const el = poolSentinelRef.current
   if (!el) return
   const observer = new IntersectionObserver(
-    ([entry]) => { if (entry.isIntersecting) setPoolVisible((n) => n + 50) },
+    ([entry]) => { if (entry.isIntersecting) setPoolVisible((n) => n + dbs.poolPageSize) },
     { threshold: 0.1 }
   )
   observer.observe(el)
@@ -218,16 +239,18 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
     const rows = Object.entries(deck.main)
       .map(([num, n]) => ({ c: byNumber.get(num)!, n }))
       .filter((r) => r.c)
-    rows.sort((a, b) => compareCards(a.c, b.c, deckSort))
+    const flip = deckDir !== defaultSortDir(deckSort) ? -1 : 1
+    rows.sort((a, b) => flip * compareCards(a.c, b.c, deckSort))
     return rows
-  }, [deck.main, byNumber, deckSort])
+  }, [deck.main, byNumber, deckSort, deckDir])
   const sortedG = useMemo(() => {
     const rows = Object.entries(deck.g_zone ?? {})
       .map(([num, n]) => ({ c: byNumber.get(num)!, n }))
       .filter((r) => r.c)
-    rows.sort((a, b) => compareCards(a.c, b.c, deckSort))
+    const flip = deckDir !== defaultSortDir(deckSort) ? -1 : 1
+    rows.sort((a, b) => flip * compareCards(a.c, b.c, deckSort))
     return rows
-  }, [deck.g_zone, byNumber, deckSort])
+  }, [deck.g_zone, byNumber, deckSort, deckDir])
   const deckCards = useMemo(() => [...sortedG, ...sortedDeck].map((r) => r.c), [sortedG, sortedDeck])
 
   const mainGroups = useMemo(() => {
@@ -319,6 +342,7 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
         } else {
           patch({
             name: typeof j.name === 'string' ? j.name : deck.name,
+            nameTemplate: typeof j.name === 'string' ? undefined : deck.nameTemplate,
             formatId: typeof j.formatId === 'string' ? j.formatId : deck.formatId,
             main, starter, g_zone: gz,
             cover: typeof j.cover === 'string' && byNumber.has(j.cover) ? j.cover : null,
@@ -384,7 +408,7 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
     const nextG: { [k: string]: number } = addMode ? { ...(deck.g_zone ?? {}) } : {}
     for (const [k, v] of Object.entries(gz)) nextG[k] = (nextG[k] ?? 0) + v
     patch({
-      ...(name && !addMode ? { name } : {}),
+      ...(name && !addMode ? { name, nameTemplate: undefined } : {}),
       main: nextMain,
       g_zone: nextG,
       starter: addMode ? (deck.starter ?? starter) : starter,
@@ -397,7 +421,7 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
     <div className="flex items-center gap-1 shrink-0">
       <button onClick={() => setCount(num, n - 1)} className="w-6 h-6 rounded bg-slate-800 hover:bg-slate-700 text-sm leading-none">−</button>
       <span className="w-7 text-center text-sm font-bold">×{n}</span>
-      <button onClick={() => setCount(num, n + 1)} className="w-6 h-6 rounded bg-slate-800 hover:bg-amber-400 hover:text-white text-sm leading-none">+</button>
+      <button disabled={!!byNumber.get(num) && !canAdd(byNumber.get(num)!)} onClick={() => setCount(num, n + 1)} className={`w-6 h-6 rounded text-sm leading-none ${byNumber.get(num) && !canAdd(byNumber.get(num)!) ? 'bg-slate-800 text-slate-600 cursor-not-allowed' : 'bg-slate-800 hover:bg-amber-400 hover:text-white'}`}>+</button>
     </div>
   )
 
@@ -443,15 +467,116 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
 
   const copyLimit = format.maxCopies ?? 4
 
+  const blockAtLimit = dbs.maxCopies === 'block'
+  const inlineWarn = dbs.legalityWarnings === 'inline'
+  const showIssues = dbs.legalityWarnings !== 'hidden'
+  /** Whether + can add another copy: Warn never stops you, Block stops at the copy limit (and a full G zone). */
+  const canAdd = (c: CardRecord) => {
+    if (!blockAtLimit) return true
+    if (countOf(c.card_number) >= copyLimit) return false
+    return !(c.card_type === 'G Unit' && gTotal >= gMax)
+  }
+  /** ok = normal, over = past the limit on Warn (shown red), block = at the limit on Block (greyed out). */
+  const addTone = (c: CardRecord): 'ok' | 'over' | 'block' => {
+    const atLimit = countOf(c.card_number) >= copyLimit || (c.card_type === 'G Unit' && gTotal >= gMax)
+    if (!atLimit) return 'ok'
+    if (blockAtLimit) return 'block'
+    return 'ok'
+  }
+  const plusTone = (c: CardRecord) => {
+    const t = addTone(c)
+    if (t === 'block') return 'bg-slate-800 text-slate-600 cursor-not-allowed'
+    if (t === 'over') return 'bg-red-950 text-red-300 ring-1 ring-inset ring-red-500/70 hover:bg-red-900'
+    return countOf(c.card_number) > 0 ? 'bg-amber-400/20 text-amber-200 hover:bg-amber-400 hover:text-white' : 'bg-slate-800 hover:bg-amber-400 hover:text-white'
+  }
+  const poolAdd = (c: CardRecord, shift: boolean) => {
+    if (!shift) {
+      if (canAdd(c)) add(c)
+      return
+    }
+    // Shift-click tops the card up to its copy limit.
+    const have = countOf(c.card_number)
+    let target = copyLimit
+    if (blockAtLimit && c.card_type === 'G Unit') target = Math.min(target, have + Math.max(0, gMax - gTotal))
+    if (target > have) setCount(c.card_number, target)
+  }
+  const poolRemove = (c: CardRecord, shift: boolean) => {
+    const have = countOf(c.card_number)
+    if (have > 0) setCount(c.card_number, shift ? 0 : have - 1)
+  }
+  /** Grid pool card bar: + takes 3/4 of the width and − the last 1/4. */
+  const poolBar = (c: CardRecord) => {
+    const have = countOf(c.card_number)
+    const ok = canAdd(c)
+    return (
+      <div className="flex border-t border-slate-800" onClick={(e) => e.stopPropagation()}>
+        <button
+          disabled={!ok}
+          onClick={(e) => { e.stopPropagation(); poolAdd(c, e.shiftKey) }}
+          title="Add a copy (shift-click: fill up to the copy limit)"
+          className={`flex-[3] h-3.5 flex items-center justify-center text-xs font-bold leading-none ${plusTone(c)}`}
+        >
+          +
+        </button>
+        <button
+          disabled={have === 0}
+          onClick={(e) => { e.stopPropagation(); poolRemove(c, e.shiftKey) }}
+          title="Remove a copy (shift-click: remove every copy)"
+          className="flex-1 h-3.5 flex items-center justify-center text-xs font-bold leading-none border-l border-slate-700 bg-slate-800 text-slate-300 hover:bg-red-500 hover:text-white disabled:text-slate-600 disabled:hover:bg-slate-800 disabled:cursor-not-allowed"
+        >
+          −
+        </button>
+      </div>
+    )
+  }
+  /** Cards-view row: a small − and +. */
+  const poolPair = (c: CardRecord) => {
+    const have = countOf(c.card_number)
+    const ok = canAdd(c)
+    return (
+      <div className="flex items-center gap-1 shrink-0">
+        {inlineWarn && have > copyLimit && <span title={`Over the ${copyLimit}-copy limit`} className="text-xs text-red-300">⚠</span>}
+        <button
+          disabled={have === 0}
+          onClick={(e) => poolRemove(c, e.shiftKey)}
+          title="Remove a copy (shift-click: remove every copy)"
+          className="text-sm px-2 py-1 rounded font-bold bg-slate-800 text-slate-300 hover:bg-red-500 hover:text-white disabled:text-slate-600 disabled:hover:bg-slate-800 disabled:cursor-not-allowed"
+        >
+          −
+        </button>
+        <button
+          disabled={!ok}
+          onClick={(e) => poolAdd(c, e.shiftKey)}
+          title="Add a copy (shift-click: fill up to the copy limit)"
+          className={`text-sm px-2 py-1 rounded font-bold ${plusTone(c)}`}
+        >
+          +
+        </button>
+      </div>
+    )
+  }
+
   return (
     <div className="flex flex-col h-full min-h-0">
       <div className="flex flex-wrap items-center gap-2 mb-2 text-sm">
         <div className="flex-1 min-w-0">
-          <input
-            value={deck.name}
-            onChange={(e) => patch({ name: e.target.value })}
-            className="bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-sm font-semibold w-full max-w-xs outline-none focus:border-amber-400"
-          />
+          <div className="flex items-center gap-2">
+            <input
+              value={nameFocus && deck.nameTemplate ? deck.nameTemplate : deck.name}
+              onFocus={() => setNameFocus(true)}
+              onBlur={() => setNameFocus(false)}
+              onChange={(e) => {
+                const typed = e.target.value
+                const t = resolveTypedName(typed, todayISO())
+                patch({ name: t ? fillName(t, deckNameValues(deck, byNumber, format.label)) : typed, nameTemplate: t })
+              }}
+              title="You can use codes like {vanguard}, {set} or {clan}"
+              className="bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-sm font-semibold w-full max-w-xs outline-none focus:border-amber-400"
+            />
+            {deck.nameTemplate && (
+              <span title={`Auto name from: ${deck.nameTemplate}. Click the name to edit it.`} className="shrink-0 text-[10px] font-bold uppercase tracking-wider text-amber-200 border border-amber-400/40 rounded px-1.5 py-0.5">auto</span>
+            )}
+          </div>
         </div>
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
           <div className="flex rounded overflow-hidden border border-slate-700">
@@ -483,17 +608,24 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
       <div ref={containerRef} className="flex-1 flex gap-0 min-h-0">
         <div className="flex flex-col min-h-0 border border-slate-800 rounded-lg p-2 bg-slate-950/50 shrink-0" style={{ width: poolW }}>
           <div className="flex items-center gap-2 mb-2">
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-sm outline-none focus:border-amber-400" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" className="flex-1 min-w-[5rem] bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-sm outline-none focus:border-amber-400" />
             <button onClick={() => setShowPoolFilters((v) => !v)} title="Pool filters" className={`flex items-center gap-1 text-xs px-2 py-1.5 rounded border shrink-0 ${showPoolFilters || poolActive ? 'border-amber-400 text-amber-200' : 'border-slate-700 text-slate-300'}`}>
               <IconSliders className="w-3.5 h-3.5" />{poolActive ? ` ${poolActive}` : ''}
             </button>
-            <select value={poolSort} onChange={(e) => setPoolSort(e.target.value as SortKey)} title="Sort pool" className="text-xs bg-slate-900 border border-slate-700 rounded px-1.5 py-1.5 shrink-0">
+            <select value={poolSort} onChange={(e) => { setPoolSort(e.target.value as SortKey); setPoolDirOverride(forcedPoolDir) }} title="Sort pool" className="text-xs bg-slate-900 border border-slate-700 rounded px-1.5 py-1.5 shrink-0">
               <option value="set">Set</option>
               <option value="name">Name</option>
               <option value="grade">Grade</option>
               <option value="power">Power</option>
               <option value="clan">Clan</option>
             </select>
+            <button
+              onClick={() => setPoolDirOverride(poolDir === 'asc' ? 'desc' : 'asc')}
+              title={poolDir === 'asc' ? 'Ascending (A-Z, low to high). Click to reverse.' : 'Descending (Z-A, high to low). Click to reverse.'}
+              className="text-xs bg-slate-900 border border-slate-700 hover:border-slate-500 rounded px-1.5 py-1.5 text-slate-200 shrink-0 w-7"
+            >
+              {poolDir === 'asc' ? '↑' : '↓'}
+            </button>
             <select value={searchView} onChange={(e) => setSearchView(e.target.value as 'compressed' | 'grid')} className="text-xs bg-slate-900 border border-slate-700 rounded px-2 py-1.5 shrink-0" title="View">
               <option value="compressed">Cards</option>
               <option value="grid">Grid</option>
@@ -557,18 +689,14 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
                   const isMaxed = inDeck >= copyLimit
                   return (
                     <div key={c.card_number} className={`flex items-center gap-2 p-1 rounded hover:bg-slate-900 ${inDeck > 0 ? 'ring-1 ring-inset ring-amber-400/50' : ''}`} onMouseEnter={() => setHovered(c)} onMouseLeave={() => setHovered(null)}>
-                      <div className={`relative shrink-0 ${isMaxed ? 'opacity-40 brightness-75' : ''}`}>
+                      <div className={`relative shrink-0 ${isMaxed && blockAtLimit ? 'opacity-40 brightness-75' : ''}`}>
                         <CardImg src={thumbUrl(c)} alt="" onClick={() => onZoom(c, visiblePool)} className="w-9 h-12 object-cover rounded cursor-zoom-in bg-slate-800" />
                       </div>
                       <div className="min-w-0 flex-1 cursor-pointer" onClick={() => onZoom(c, visiblePool)} title={c.skill_text.slice(0, 200)}>
                         <div className="text-sm font-medium truncate">{c.name}</div>
                         <div className="text-xs text-slate-500 truncate">{c.card_number} · {c.grade !== null ? `G${c.grade}` : ''} {c.clan ?? ''} {inDeck > 0 ? `· ×${inDeck}` : ''}</div>
                       </div>
-                      {isMaxed ? (
-                        <button disabled className="text-xs px-2 py-1 rounded bg-slate-800 border border-slate-700 text-slate-500 cursor-not-allowed font-semibold shrink-0">✓ {inDeck}</button>
-                      ) : (
-                        <button onClick={() => add(c)} className={`text-sm px-2 py-1 rounded font-bold shrink-0 ${inDeck > 0 ? 'bg-amber-400/20 border border-amber-400/50 text-amber-200 hover:bg-amber-400 hover:text-white' : 'bg-slate-800 hover:bg-amber-400 hover:text-white'}`}>+</button>
-                      )}
+                      {poolPair(c)}
                     </div>
                   )
                 })}
@@ -577,22 +705,20 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
                               <div className="grid grid-cols-3 gap-1.5">
                                 {visiblePool.map((c) => {
                   const inDeck = countOf(c.card_number)
-                  const isMaxed = inDeck >= copyLimit || (c.card_type === 'G Unit' && gTotal >= gMax)
+                  const isMaxed = !canAdd(c)
+                  const over = inlineWarn && inDeck > copyLimit
                   return (
                     <div key={c.card_number} className={`cursor-pointer rounded overflow-hidden border flex flex-col ${inDeck > 0 ? 'border-amber-400/70 ring-1 ring-amber-400/40' : 'border-slate-800 hover:border-amber-400'}`} onMouseEnter={() => setHovered(c)} onMouseLeave={() => setHovered(null)} onClick={() => onZoom(c, visiblePool)} title={`${c.name} — click to zoom`}>
-                      <div className={`w-full aspect-[50/73] bg-black flex items-center justify-center overflow-hidden ${isMaxed ? 'opacity-40 brightness-75' : ''}`}>
-                        <CardImg src={thumbUrl(c)} alt={c.name} className="w-full h-full object-contain" />
+                      <div className="relative w-full aspect-[50/73] bg-black flex items-center justify-center overflow-hidden">
+                        <CardImg src={thumbUrl(c)} alt={c.name} className={`w-full h-full object-contain ${isMaxed ? 'opacity-40 brightness-75' : ''}`} />
+                        {inDeck > 0 && (
+                          <div title={over ? `Over the ${copyLimit}-copy limit` : undefined} className={`absolute top-1 right-1 px-1.5 py-0.5 rounded border text-[10px] font-black leading-none ${over ? 'bg-red-950 border-red-500 text-red-300' : 'bg-slate-800 border-slate-700 text-slate-300'}`}>×{inDeck}</div>
+                        )}
+                        {dbs.poolNames && (
+                          <div className="absolute bottom-0 left-0 right-0 px-1 py-0.5 bg-black/60 text-white text-[10px] font-medium truncate">{c.name}</div>
+                        )}
                       </div>
-                      <div className="px-1 py-0.5 bg-slate-900">
-                        <div className="text-[11px] font-medium truncate">{c.name}</div>
-                      </div>
-                      {isMaxed ? (
-                        <button disabled onClick={(e) => e.stopPropagation()} className="text-xs py-0.5 bg-slate-800 border-t border-slate-700 text-slate-500 cursor-not-allowed font-semibold">✓ Maxed ({inDeck})</button>
-                      ) : (
-                        <button onClick={(e) => { e.stopPropagation(); add(c) }} className={`text-xs py-0.5 font-bold ${inDeck > 0 ? 'bg-amber-400/20 text-amber-200 hover:bg-amber-400 hover:text-white' : 'bg-slate-800 hover:bg-amber-400 hover:text-white'}`}>
-                          + Add{inDeck > 0 ? ` (${inDeck})` : ''}
-                        </button>
-                      )}
+                      {poolBar(c)}
                     </div>
                   )
                 })}
@@ -627,13 +753,20 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
                   <option value="trigger_type">Group: trigger</option>
                   <option value="era">Group: era</option>
                 </select>
-                <select value={deckSort} onChange={(e) => setDeckSort(e.target.value as SortKey)} className="text-xs bg-slate-900 border border-slate-700 rounded px-1 py-1 min-w-0" title="Sort deck by">
+                <select value={deckSort} onChange={(e) => { setDeckSort(e.target.value as SortKey); setDeckDirOverride(forcedDeckDir) }} className="text-xs bg-slate-900 border border-slate-700 rounded px-1 py-1 min-w-0" title="Sort deck by">
                   <option value="grade">Sort: grade</option>
                   <option value="set">Sort: set</option>
                   <option value="name">Sort: name</option>
                   <option value="power">Sort: power</option>
                   <option value="clan">Sort: clan</option>
                 </select>
+                <button
+                  onClick={() => setDeckDirOverride(deckDir === 'asc' ? 'desc' : 'asc')}
+                  title={deckDir === 'asc' ? 'Ascending (A-Z, low to high). Click to reverse.' : 'Descending (Z-A, high to low). Click to reverse.'}
+                  className="text-xs bg-slate-900 border border-slate-700 hover:border-slate-500 rounded px-1.5 py-1 text-slate-200 shrink-0 w-7"
+                >
+                  {deckDir === 'asc' ? '↑' : '↓'}
+                </button>
               </div>
               <div className="flex items-center gap-1.5 flex-shrink-0">
                 {deckView === 'grid' && (
@@ -667,7 +800,8 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
                     <div className="flex-1 overflow-y-auto thin-scroll min-h-0">
             {deckGroups.map(({ key, items }) => {
               const gk = `${deckGroup}::${key || 'all'}`
-              const gShut = collapsedDeckGroups.has(gk)
+              // The set holds groups you flipped from the start state set in Settings.
+              const gShut = dbs.groupsOpen === 'collapsed' ? !collapsedDeckGroups.has(gk) : collapsedDeckGroups.has(gk)
               const gCount = items.reduce((s, r) => s + r.n, 0)
               const gToggle = () => setCollapsedDeckGroups((p) => {
                 const n = new Set(p)
@@ -709,15 +843,16 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
                             <CardImg src={thumbUrl(c)} alt={c.name} className="w-full h-full object-contain" />
                             {/* Hover overlay */}
                             <div className="absolute inset-0 bg-black/0 group-hover/tile:bg-black/50 transition-colors" />
-                            {/* Name always visible at bottom */}
-                            <div className="absolute bottom-0 left-0 right-0 px-1 py-0.5 bg-black/60 text-white text-[10px] font-medium truncate">{c.name}</div>
+                            {dbs.poolNames && (
+                              <div className="absolute bottom-0 left-0 right-0 px-1 py-0.5 bg-black/60 text-white text-[10px] font-medium truncate">{c.name}</div>
+                            )}
                             {/* Controls on hover */}
                             <div className="absolute inset-0 hidden group-hover/tile:flex flex-col items-center justify-center gap-1 pointer-events-none">
                               <div className="flex items-center gap-1 pointer-events-auto">
                                 <button onClick={(e) => { e.stopPropagation(); patch({ cover: deck.cover === c.card_number ? null : c.card_number }) }} title="Set as deck Vanguard" className={`h-5 px-1.5 rounded text-[10px] font-black leading-none ${deck.cover === c.card_number ? 'bg-amber-400 text-white' : 'bg-black/70 text-white hover:bg-amber-400'}`}>VG</button>
                                 <button onClick={(e) => { e.stopPropagation(); patch({ starter: c.card_number }) }} title="Set as starting Vanguard" className={`w-5 h-5 rounded text-xs leading-none ${deck.starter === c.card_number ? 'bg-black/70 text-amber-400' : 'bg-black/70 text-white hover:bg-amber-400 hover:text-white'}`}>★</button>
                                 <button onClick={(e) => { e.stopPropagation(); setCount(c.card_number, countOf(c.card_number) - 1) }} title="Remove one copy" className="w-5 h-5 rounded bg-black/70 text-white hover:bg-red-500 text-xs leading-none">−</button>
-                                <button onClick={(e) => { e.stopPropagation(); setCount(c.card_number, countOf(c.card_number) + 1) }} title="Add one copy" className="w-5 h-5 rounded bg-black/70 text-white hover:bg-amber-400 text-xs leading-none">+</button>
+                                <button disabled={!canAdd(c)} onClick={(e) => { e.stopPropagation(); if (canAdd(c)) setCount(c.card_number, countOf(c.card_number) + 1) }} title={canAdd(c) ? 'Add one copy' : 'At the copy limit'} className={`w-5 h-5 rounded text-xs leading-none ${canAdd(c) ? 'bg-black/70 text-white hover:bg-amber-400' : 'bg-slate-800 text-slate-600 cursor-not-allowed'}`}>+</button>
                               </div>
                             </div>
                           </div>
@@ -747,7 +882,7 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
           {preview ? (
             <div className="mb-2 shrink-0">
               <div className="rounded-xl overflow-hidden border border-slate-800 bg-black">
-                <CardImg src={fullUrl(preview)} alt={preview.name} loading="eager" onClick={() => onZoom(preview)} className="w-full cursor-zoom-in" />
+                <CardImg src={settings.zoomQuality === 'original' ? thumbUrl(preview) : fullUrl(preview)} alt={preview.name} loading="eager" onClick={() => onZoom(preview)} className="w-full cursor-zoom-in" />
               </div>
               <div className="text-sm font-semibold mt-1.5 px-1 truncate">{preview.name}</div>
               <div className="text-xs text-slate-500 px-1">{hovered ? 'hovering' : starter ? 'starter' : 'first card'} · {preview.card_number}</div>
@@ -755,10 +890,10 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
           ) : (
             <div className="text-xs text-slate-500 mb-2">Hover any card to preview it here.</div>
           )}
-          <div className="text-xs uppercase tracking-wider text-slate-400 font-semibold mb-2">Validation</div>
-          {issues.length === 0 && <div className="text-emerald-300 mb-3">✓ Deck is legal.</div>}
-          {errors.map((i, k) => <div key={`e${k}`} className="text-red-300 mb-1.5">✕ {i.text}</div>)}
-          {warns.map((i, k) => <div key={`w${k}`} className="text-amber-200/90 mb-1.5">⚠ {i.text}</div>)}
+          {showIssues && <div className="text-xs uppercase tracking-wider text-slate-400 font-semibold mb-2">Validation</div>}
+          {showIssues && issues.length === 0 && <div className="text-emerald-300 mb-3">✓ Deck is legal.</div>}
+          {showIssues && errors.map((i, k) => <div key={`e${k}`} className="text-red-300 mb-1.5">✕ {i.text}</div>)}
+          {showIssues && warns.map((i, k) => <div key={`w${k}`} className="text-amber-200/90 mb-1.5">⚠ {i.text}</div>)}
           <div className="text-xs uppercase tracking-wider text-slate-400 font-semibold mt-3 mb-1">Grades</div>
           {gradeCounts.map(([g, n]) => (
             <div key={g} className="flex items-center gap-2 mb-1">

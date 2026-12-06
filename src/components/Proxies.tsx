@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import type { CardRecord, SortKey } from '../lib/types.ts'
 import { compareCards, fullUrl } from '../lib/types.ts'
 import { desktop } from '../lib/desktop.ts'
+import { useSettings } from '../lib/settings.tsx'
 import { CARD_BACK } from './CardImg.tsx'
 import type { SavedDeck } from './DeckBuilder.tsx'
 
@@ -22,10 +23,10 @@ const PAGE_MM: Record<string, { w: number; h: number; label: string }> = {
   custom: { w: 210, h: 297, label: 'Custom…' },
 }
 
-const CARD_PRESETS: Record<string, { w: number; h: number; label: string }> = {
+const CARD_PRESETS: Record<string, { w: number; h: number; label: string; stretch?: boolean }> = {
   vanguard: { w: 59, h: 86, label: 'Vanguard / Yu-Gi-Oh! (59×86)' },
   standard: { w: 63, h: 88, label: 'MTG / Pokémon (63×88)' },
-  sleeve: { w: 62, h: 90.4, label: 'Sleeve VG (62×90)' },
+  sleeve: { w: 63, h: 88, label: 'Sleeve VG (63×88, stretched)', stretch: true },
   custom: { w: 59, h: 86, label: 'Custom…' },
 }
 
@@ -34,8 +35,8 @@ interface Item {
   card: CardRecord
 }
 
-function ProxyImg({ src, alt, scale, rotate, filter }: {
-  src: string; alt: string; scale: number; rotate: boolean; filter: string
+function ProxyImg({ src, alt, scale, rotate, filter, stretch }: {
+  src: string; alt: string; scale: number; rotate: boolean; filter: string; stretch?: boolean
 }) {
   const [dead, setDead] = useState(false)
   const shown = !dead && src ? src : CARD_BACK
@@ -49,7 +50,7 @@ function ProxyImg({ src, alt, scale, rotate, filter }: {
       style={{
         width: '100%',
         height: '100%',
-        objectFit: 'cover',
+        objectFit: stretch ? 'fill' : 'cover',
         transform: `${rotate ? 'rotate(90deg) ' : ''}scale(${scale})`,
         filter: filter === 'none' ? undefined : filter,
       }}
@@ -60,20 +61,55 @@ function ProxyImg({ src, alt, scale, rotate, filter }: {
 /** Page-level cut grid in pure SVG strokes (never CSS backgrounds, so it prints
     identically with or without "background graphics"). Full/dashed draw one
     continuous line per boundary (no phase seams); corners draw per-cell ticks. */
-function GridLines({ cols, rows, cw, ch, style, color, thick, len, count, dash, gap }: {
-  cols: number; rows: number; cw: number; ch: number
+function GridLines({ cols, rows, cw, ch, spacing, style, color, thick, len, count, dash, gap }: {
+  cols: number; rows: number; cw: number; ch: number; spacing: number
   style: GuideStyle; color: string; thick: number; len: number; count: number; dash: number; gap: number
 }) {
   if (style === 'none') return null
-  const W = cols * cw
-  const H = rows * ch
+  const W = cols * cw + (cols - 1) * spacing
+  const H = rows * ch + (rows - 1) * spacing
   const dasharray = style === 'dashed'
     ? `${dash}mm ${gap}mm`
     : style === 'dash-corners'
       ? `${len / (2 * Math.max(1, count) - 1)}mm ${len / (2 * Math.max(1, count) - 1)}mm`
       : undefined
   const els: React.ReactNode[] = []
-  if (style === 'full' || style === 'dashed') {
+  if ((style === 'corners' || style === 'dash-corners') && spacing > 0) {
+    // With a gap, every card gets a plus on each of its four corners. The arms run along
+    // the card edges and out into the gap or margin, never across the art.
+    const xs = Array.from({ length: cols }, (_, c) => c * (cw + spacing)).flatMap((x) => [x, x + cw])
+    const ys = Array.from({ length: rows }, (_, r) => r * (ch + spacing)).flatMap((y) => [y, y + ch])
+    xs.forEach((x, i) => {
+      ys.forEach((y, j) => {
+        const xIn = true
+        const yIn = true
+        const arms: [number, number, number, number][] = []
+        if (yIn || i === 0) arms.push([x, y, x - len, y])
+        if (yIn || i === xs.length - 1) arms.push([x, y, x + len, y])
+        if (xIn || j === 0) arms.push([x, y, x, y - len])
+        if (xIn || j === ys.length - 1) arms.push([x, y, x, y + len])
+        arms.forEach(([ax, ay, bx, by], k) => {
+          els.push(<line key={`m${i}-${j}-${k}`} x1={ax} y1={ay} x2={bx} y2={by} />)
+        })
+      })
+    })
+  } else if ((style === 'full' || style === 'dashed') && spacing > 0) {
+    // With a gap, each card gets its own outline so you can cut along its edges.
+    for (let c = 0; c < cols; c++) {
+      for (let r = 0; r < rows; r++) {
+        const x0 = c * (cw + spacing)
+        const x1 = x0 + cw
+        const y0 = r * (ch + spacing)
+        const y1 = y0 + ch
+        els.push(
+          <line key={`t${c}-${r}`} x1={x0} y1={y0} x2={x1} y2={y0} />,
+          <line key={`b${c}-${r}`} x1={x0} y1={y1} x2={x1} y2={y1} />,
+          <line key={`l${c}-${r}`} x1={x0} y1={y0} x2={x0} y2={y1} />,
+          <line key={`r${c}-${r}`} x1={x1} y1={y0} x2={x1} y2={y1} />,
+        )
+      }
+    }
+  } else if (style === 'full' || style === 'dashed') {
     for (let i = 0; i <= cols; i++) {
       els.push(<line key={`v${i}`} x1={i * cw} y1={0} x2={i * cw} y2={H} />)
     }
@@ -83,10 +119,10 @@ function GridLines({ cols, rows, cw, ch, style, color, thick, len, count, dash, 
   } else {
     for (let c = 0; c < cols; c++) {
       for (let r = 0; r < rows; r++) {
-        const x0 = c * cw
-        const x1 = (c + 1) * cw
+        const x0 = c * (cw + spacing)
+        const x1 = c * (cw + spacing) + cw
         const y0 = r * ch
-        const y1 = (r + 1) * ch
+        const y1 = r * (ch + spacing) + ch
         const segs = [
           [x0, y0, x0 + len, y0], [x0, y0, x0, y0 + len],
           [x1, y0, x1 - len, y0], [x1, y0, x1, y0 + len],
@@ -180,23 +216,75 @@ function saveProxySettings(s: object) {
   try { localStorage.setItem(PROXY_LS_KEY, JSON.stringify(s)) } catch {}
 }
 
+/** A saved named preset follows the preset's current numbers, so correcting a preset also corrects saved settings. */
+function savedSize(ls: { cardPreset?: string; cardW?: number; cardH?: number }, key: 'w' | 'h', fallback: number): number {
+  const p = ls.cardPreset && ls.cardPreset !== 'custom' ? CARD_PRESETS[ls.cardPreset] : undefined
+  return p ? p[key] : (key === 'w' ? ls.cardW : ls.cardH) ?? fallback
+}
+
+const ORDER_LS_KEY = 'vg-proxy-order-v1'
+const ORDER_KEYS: readonly string[] = ['deck', 'set', 'name', 'grade', 'power', 'clan', 'custom']
+interface SavedOrder { order: OrderKey; keys?: string[] }
+
+/** Each deck remembers its own proxy order, including a dragged arrangement. */
+function loadDeckOrder(deckId: string | null): SavedOrder | null {
+  if (!deckId) return null
+  try {
+    const all = JSON.parse(localStorage.getItem(ORDER_LS_KEY) ?? '{}') as Record<string, { order?: unknown; keys?: unknown }>
+    const s = all[deckId]
+    if (!s || typeof s.order !== 'string' || !ORDER_KEYS.includes(s.order)) return null
+    const keys = Array.isArray(s.keys) ? s.keys.filter((k): k is string => typeof k === 'string') : undefined
+    if (s.order === 'custom' && !keys?.length) return null
+    return { order: s.order as OrderKey, keys: s.order === 'custom' ? keys : undefined }
+  } catch {
+    return null
+  }
+}
+
+function saveDeckOrder(deckId: string | null, saved: SavedOrder) {
+  if (!deckId) return
+  try {
+    const all = JSON.parse(localStorage.getItem(ORDER_LS_KEY) ?? '{}') as Record<string, SavedOrder>
+    all[deckId] = saved
+    localStorage.setItem(ORDER_LS_KEY, JSON.stringify(all))
+  } catch {}
+}
+
+/** Proxy sheet order. Each order falls back to the next one on ties, ending at set then card number. */
+function proxyCompare(a: CardRecord, b: CardRecord, order: SortKey): number {
+  const bySet = compareCards(a, b, 'set')
+  const byGrade = (b.grade ?? -1) - (a.grade ?? -1)
+  switch (order) {
+    case 'name': return a.name.localeCompare(b.name) || bySet
+    case 'grade': return byGrade || bySet
+    case 'power': return (b.power ?? -1) - (a.power ?? -1) || byGrade || bySet
+    case 'clan': return (a.clan ?? '').localeCompare(b.clan ?? '') || byGrade || bySet
+    default: return bySet
+  }
+}
+
 type SectionId = 'page' | 'cards' | 'guides' | 'bleed' | 'image' | 'export'
+const TAB_LABEL: Record<SectionId, string> = { page: 'Page', cards: 'Cards', guides: 'Guides', bleed: 'Bleed', image: 'Image', export: 'Export' }
 
 export default function Proxies({ decks, initialId, byNumber }: Props) {
-  const [open, setOpen] = useState<Set<SectionId>>(new Set())
+  const { settings } = useSettings()
+  const px = settings.proxies
+  const [tab, setTab] = useState<SectionId>(px.startTab)
   const [deckId, setDeckId] = useState<string | null>(initialId ?? decks[0]?.id ?? null)
-  const ls = useMemo(() => loadProxySettings(), [])
+  // My defaults starts from Settings > Page defaults > Proxies; Where I left off brings back the last sheet.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const ls = useMemo(() => ({ ...px, ...(px.startWith === 'last' ? loadProxySettings() : {}) }), [])
   const [pageSize, setPageSize] = useState(ls.pageSize ?? 'A4')
   const [customPw, setCustomPw] = useState(ls.customPw ?? 210)
   const [customPh, setCustomPh] = useState(ls.customPh ?? 297)
   const [pageOrient, setPageOrient] = useState<'portrait' | 'landscape'>(ls.pageOrient ?? 'portrait')
   const [rows, setRows] = useState(ls.rows ?? 3)
   const [cols, setCols] = useState(ls.cols ?? 3)
-  const [order, setOrder] = useState<OrderKey>(ls.order === 'custom' ? 'deck' : ls.order ?? 'deck')
-  const [manualKeys, setManualKeys] = useState<string[] | null>(null)
+  const [order, setOrder] = useState<OrderKey>(() => (px.rememberOrder ? loadDeckOrder(deckId)?.order : undefined) ?? px.startOrder)
+  const [manualKeys, setManualKeys] = useState<string[] | null>(() => (px.rememberOrder ? loadDeckOrder(deckId)?.keys : undefined) ?? null)
   const [cardPreset, setCardPreset] = useState(ls.cardPreset ?? 'vanguard')
-  const [cardW, setCardW] = useState(ls.cardW ?? 59)
-  const [cardH, setCardH] = useState(ls.cardH ?? 86)
+  const [cardW, setCardW] = useState(savedSize(ls, 'w', 59))
+  const [cardH, setCardH] = useState(savedSize(ls, 'h', 86))
   const [rotation, setRotation] = useState<'portrait' | 'landscape'>(ls.rotation ?? 'portrait')
   const [guides, setGuides] = useState<GuideStyle>(ls.guides ?? 'corners')
   const [guideColor, setGuideColor] = useState(ls.guideColor ?? '#00ff00')
@@ -223,18 +311,19 @@ export default function Proxies({ decks, initialId, byNumber }: Props) {
   const [insert, setInsert] = useState<{ idx: number; side: 'before' | 'after' } | null>(null)
   const [mouse, setMouse] = useState<{ x: number; y: number } | null>(null)
   const [offsetY, setOffsetY] = useState<number>(ls.shiftDown ?? 12)
+  const [cardGap, setCardGap] = useState<number>(ls.cardGap ?? 0)
 
   useEffect(() => {
     saveProxySettings({
       pageSize, customPw, customPh, pageOrient, rows, cols, order,
       cardPreset, cardW, cardH, rotation, guides, guideColor, thick,
       tickLen, dashLen, gapLen, dashCount, guideOn, bleedOn, vigOn,
-      bleed, bright, contrast, saturate, vigStr, vigReach, targetDpi, zoom, shiftDown: offsetY,
+      bleed, bright, contrast, saturate, vigStr, vigReach, targetDpi, zoom, shiftDown: offsetY, cardGap,
     })
   }, [pageSize, customPw, customPh, pageOrient, rows, cols, order,
       cardPreset, cardW, cardH, rotation, guides, guideColor, thick,
       tickLen, dashLen, gapLen, dashCount, guideOn, bleedOn, vigOn,
-      bleed, bright, contrast, saturate, vigStr, vigReach, targetDpi, zoom, offsetY])
+      bleed, bright, contrast, saturate, vigStr, vigReach, targetDpi, zoom, offsetY, cardGap])
   
   const deck = decks.find((d) => d.id === deckId) ?? null
 
@@ -277,10 +366,12 @@ export default function Proxies({ decks, initialId, byNumber }: Props) {
   const items: Item[] = useMemo(() => {
     if (order === 'custom' && manualKeys) {
       const byKey = new Map(base.map((it) => [it.key, it]))
-      return manualKeys.map((k) => byKey.get(k)).filter((x): x is Item => !!x)
+      const kept = manualKeys.map((k) => byKey.get(k)).filter((x): x is Item => !!x)
+      const seen = new Set(kept.map((it) => it.key))
+      return [...kept, ...base.filter((it) => !seen.has(it.key))]
     }
     if (order === 'deck' || order === 'custom') return base
-    return [...base].sort((a, b) => compareCards(a.card, b.card, order))
+    return [...base].sort((a, b) => proxyCompare(a.card, b.card, order))
   }, [base, order, manualKeys])
 
   // Probe natural image widths for effective-DPI readout.
@@ -298,6 +389,10 @@ export default function Proxies({ decks, initialId, byNumber }: Props) {
     return () => { live = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items])
+
+  useEffect(() => {
+    if (px.rememberOrder) saveDeckOrder(deckId, { order, keys: order === 'custom' && manualKeys ? manualKeys : undefined })
+  }, [deckId, order, manualKeys])
 
   const pickOrder = (o: OrderKey) => {
     setOrder(o)
@@ -343,10 +438,10 @@ export default function Proxies({ decks, initialId, byNumber }: Props) {
   const filterStr = bright === 100 && contrast === 100 && saturate === 100
     ? 'none'
     : `brightness(${bright / 100}) contrast(${contrast / 100}) saturate(${saturate / 100})`
-  const needW = cols * cw
-  const needH = rows * ch
-  const fitW = pw - 16
-  const fitH = ph - 16
+  const needW = cols * cw + (cols - 1) * cardGap
+  const needH = rows * ch + (rows - 1) * cardGap
+  const fitW = pw - 10
+  const fitH = ph - 13
   const overflows = needW > fitW + 1e-6 || needH + offsetY > fitH + 1e-6
   const missing = deck ? [...Object.keys(deck.main), ...Object.keys(deck.g_zone ?? {})].filter((num) => !byNumber.get(num)).length : 0
 
@@ -365,14 +460,6 @@ export default function Proxies({ decks, initialId, byNumber }: Props) {
       setCardH(p.h)
     }
   }
-
-  const toggleSection = (s: SectionId) =>
-    setOpen((p) => {
-      const n = new Set(p)
-      if (n.has(s)) n.delete(s)
-      else n.add(s)
-      return n
-    })
 
   const cell = (it: Item, globalIdx: number, interactive: boolean, ns: string) => (
     <div
@@ -406,7 +493,7 @@ export default function Proxies({ decks, initialId, byNumber }: Props) {
       onDragEnd={interactive ? () => { setDragKey(null); setInsert(null) } : undefined}
       title={interactive ? `${it.card.name} — drag to reorder` : it.card.name}
     >
-      <ProxyImg src={fullUrl(it.card)} alt={it.card.name} scale={bleedScale} rotate={rotation === 'landscape'} filter={filterStr} />
+      <ProxyImg src={fullUrl(it.card)} alt={it.card.name} scale={bleedScale} rotate={rotation === 'landscape'} filter={filterStr} stretch={CARD_PRESETS[cardPreset]?.stretch} />
       {effVig > 0 && (
         <svg className="absolute pointer-events-none" width="100%" height="100%" style={{ inset: 0 }} viewBox={`0 0 ${cw} ${ch}`} preserveAspectRatio="none">
           <defs>
@@ -470,6 +557,7 @@ export default function Proxies({ decks, initialId, byNumber }: Props) {
           </div>
           <Stepper label="Rows" value={rows} set={setRows} min={1} max={6} />
           <Stepper label="Cols" value={cols} set={setCols} min={1} max={6} />
+          <SliderRow label="Card spacing" value={cardGap} set={setCardGap} min={0} max={10} step={0.5} unit="mm" />
           <SliderRow label="Shift down" value={offsetY} set={setOffsetY} min={0} max={40} step={0.5} unit="mm" />
           <div className={`text-xs ${overflows ? 'text-red-300' : 'text-slate-500'}`}>
             Grid {Math.round(needW)}×{Math.round(needH)}mm on {Math.round(fitW)}×{Math.round(fitH)}mm printable
@@ -505,7 +593,7 @@ export default function Proxies({ decks, initialId, byNumber }: Props) {
               <button key={r} onClick={() => setRotation(r)} className={`flex-1 px-2 py-1.5 capitalize ${rotation === r ? 'bg-amber-400 text-white font-semibold' : 'text-slate-300 hover:bg-slate-800'}`}>{r}</button>
             ))}
           </div>
-          <div className="text-xs text-slate-500">Sleeved fit prints VG art at 63×88 so it fills an MTG sleeve and stays readable.</div>
+          <div className="text-xs text-slate-500">MTG size zooms and crops the art to fill the card. Sleeve VG stretches the whole card to 63×88 with nothing cropped.</div>
         </>
       ),
     },
@@ -560,12 +648,9 @@ export default function Proxies({ decks, initialId, byNumber }: Props) {
           <SliderRow label="Saturate" value={saturate} set={setSaturate} min={0} max={200} step={1} unit="%" />
           <SliderRow label="Vignette" value={vigStr} set={setVigStr} min={0} max={80} step={1} unit="%" />
           <SliderRow label="Vig reach" value={vigReach} set={setVigReach} min={2} max={40} step={0.5} unit="mm" />
-          <button onClick={() => { setBright(100); setContrast(100); setSaturate(100); setVigStr(10); setVigReach(10); setVigOn(true) }} className="w-full text-xs px-2 py-1.5 rounded border border-slate-700 text-slate-300 hover:border-slate-500">
+          <button onClick={() => { setBright(px.bright); setContrast(px.contrast); setSaturate(px.saturate); setVigStr(px.vigStr); setVigReach(px.vigReach); setVigOn(px.vigOn) }} className="w-full text-xs px-2 py-1.5 rounded border border-slate-700 text-slate-300 hover:border-slate-500">
             Reset image to defaults
           </button>
-          <div className="text-[11px] text-slate-600" title="Debug readout">
-            dbg: vigOn={String(vigOn)} vigStr={String(vigStr)} effVig={effVig}
-          </div>
           <div className="text-xs text-slate-500">Applied to every card on the sheet, preview and print alike. Useful for dark scans — try Contrast 110 + Brightness 105.</div>
         </>
       ),
@@ -595,7 +680,8 @@ export default function Proxies({ decks, initialId, byNumber }: Props) {
           <div className="text-[11px] text-slate-500">Engine: {desktop.hasBridge ? 'native PDF' : 'system print fallback'}</div>
           {exportMsg && <div className="text-xs text-slate-300">{exportMsg}</div>}
           {missing > 0 && <div className="text-xs text-amber-200">⚠ {missing} card(s) missing art and were skipped.</div>}
-          <div className="text-[11px] text-slate-500">Tip: 300 DPI is the print-shop standard, 150 is the playable minimum. Effective DPI = scan pixels ÷ printed size — sizing a card up lowers it. Uses Upscaled art. In the print dialog choose “Save as PDF”. One cell per copy.</div>
+          <div className="text-[11px] text-slate-500">Tip: 300 DPI is the print-shop standard, 150
+             is the playable minimum. Effective DPI = scan pixels ÷ printed size — sizing a card up lowers it. Uses Upscaled art. In the print dialog choose “Save as PDF”. One cell per copy.</div>
         </>
       ),
     },
@@ -607,7 +693,7 @@ export default function Proxies({ decks, initialId, byNumber }: Props) {
       <div className="w-80 shrink-0 flex flex-col min-h-0 border-r border-slate-800">
         <div className="p-3 pb-2">
           <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">Deck</div>
-          <select value={deckId ?? ''} onChange={(e) => { setDeckId(e.target.value); setManualKeys(null); setOrder('deck') }} className="w-full text-sm bg-slate-900 border border-slate-700 rounded px-2 py-1.5">
+          <select value={deckId ?? ''} onChange={(e) => { const id = e.target.value; const sv = px.rememberOrder ? loadDeckOrder(id) : null; setDeckId(id); setManualKeys(sv?.keys ?? null); setOrder(sv?.order ?? px.startOrder) }} className="w-full text-sm bg-slate-900 border border-slate-700 rounded px-2 py-1.5">
             {decks.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.name} ({Object.values(d.main).reduce((s, n) => s + n, 0)})
@@ -616,23 +702,29 @@ export default function Proxies({ decks, initialId, byNumber }: Props) {
           </select>
           {decks.length === 0 && <div className="text-xs text-slate-500 mt-1">No decks yet — build one first.</div>}
         </div>
+        <div className="flex border-b border-slate-800">
+          {sections.map((s) => (
+            <button
+              key={s.id}
+              onClick={() => setTab(s.id)}
+              title={s.label}
+              className={`flex-1 min-w-0 px-1 py-2 text-xs font-semibold truncate border-b-2 -mb-px ${tab === s.id ? 'text-amber-200 border-amber-400' : 'text-slate-400 border-transparent hover:text-slate-200'}`}
+            >
+              {TAB_LABEL[s.id]}
+            </button>
+          ))}
+        </div>
         <div className="flex-1 overflow-y-auto thin-scroll min-h-0">
-          {sections.map((s) => {
-            const isOpen = open.has(s.id)
-            const tgl = s.id === 'guides' ? { v: guideOn, set: setGuideOn }
-              : s.id === 'bleed' ? { v: bleedOn, set: setBleedOn }
-              : s.id === 'image' ? { v: vigOn, set: setVigOn }
+          {sections.filter((s) => s.id === tab).map((s) => {
+            const tgl = s.id === 'guides' ? { name: 'Guidelines', v: guideOn, set: setGuideOn }
+              : s.id === 'bleed' ? { name: 'Bleed', v: bleedOn, set: setBleedOn }
+              : s.id === 'image' ? { name: 'Vignette', v: vigOn, set: setVigOn }
               : null
             return (
-              <div key={s.id} className="border-b border-slate-800">
-                <div className="flex items-center">
-                  <button
-                    onClick={() => toggleSection(s.id)}
-                    className={`flex-1 text-left px-3 py-2 text-sm font-semibold ${isOpen ? 'text-slate-100' : 'text-slate-400 hover:text-slate-200'}`}
-                  >
-                    {s.label}
-                  </button>
-                  {tgl && (
+              <div key={s.id}>
+                {tgl && (
+                  <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800 text-sm text-slate-300">
+                    <span>{tgl.name}</span>
                     <button
                       onClick={() => tgl.set(!tgl.v)}
                       title={tgl.v ? 'Turn off' : 'Turn on'}
@@ -640,18 +732,9 @@ export default function Proxies({ decks, initialId, byNumber }: Props) {
                     >
                       <span className={`block w-3.5 h-3.5 rounded-full bg-white transition-all ${tgl.v ? 'ml-4' : 'ml-0.5'}`} />
                     </button>
-                  )}
-                  <button
-                    onClick={() => toggleSection(s.id)}
-                    className="px-2 text-slate-400 hover:text-slate-200"
-                    title={isOpen ? 'Collapse' : 'Expand'}
-                  >
-                    <span className={`border-b-2 ${isOpen ? 'border-amber-400' : 'border-transparent'} px-1`}>
-                      {isOpen ? '▾' : '▸'}
-                    </span>
-                  </button>
-                </div>
-                {isOpen && <div className="px-3 pb-3 space-y-2.5">{s.body}</div>}
+                  </div>
+                )}
+                <div className="px-3 py-3 space-y-2.5">{s.body}</div>
               </div>
             )
           })}
@@ -677,9 +760,9 @@ export default function Proxies({ decks, initialId, byNumber }: Props) {
               <div key={pi}>
                 <div className="text-xs text-slate-500 mb-1">Page {pi + 1}/{pages.length}</div>
                 <div className="proxy-preview-page mx-auto overflow-hidden" style={{ width: pw + 'mm', height: ph + 'mm', zoom }}>
-                  <div className="grid relative mx-auto" style={{ width: `${needW}mm`, gridTemplateColumns: `repeat(${cols}, ${cw}mm)`, gridAutoRows: `${ch}mm`, margin: (8 + offsetY) + 'mm auto 8mm' }}>
+                  <div className="grid relative mx-auto" style={{ width: `${needW}mm`, gridTemplateColumns: `repeat(${cols}, ${cw}mm)`, gridAutoRows: `${ch}mm`, gap: `${cardGap}mm`, margin: (8 + offsetY) + 'mm auto 8mm' }}>
                     {cells.map((it, li) => cell(it, pi * perPage + li, true, 'pv'))}
-                    <GridLines cols={cols} rows={rows} cw={cw} ch={ch} style={effGuides} color={guideColor} thick={thick} len={tickLen} count={dashCount} dash={dashLen} gap={gapLen} />
+                    <GridLines cols={cols} rows={rows} cw={cw} ch={ch} spacing={cardGap} style={effGuides} color={guideColor} thick={thick} len={tickLen} count={dashCount} dash={dashLen} gap={gapLen} />
                   </div>
                 </div>
               </div>
@@ -700,10 +783,10 @@ export default function Proxies({ decks, initialId, byNumber }: Props) {
       {createPortal(
         <div id="proxy-print-root">
           {pages.map((cells, pi) => (
-            <div key={pi} style={{ width: `${pw}mm`, height: `${ph}mm`, padding: (8 + offsetY) + 'mm 8mm 8mm', background: '#fff', pageBreakAfter: pi < pages.length - 1 ? 'always' : 'auto' }}>
-              <div className="grid relative mx-auto" style={{ width: `${needW}mm`, gridTemplateColumns: `repeat(${cols}, ${cw}mm)`, gridAutoRows: `${ch}mm`, justifyContent: 'center' }}>
+            <div key={pi} style={{ width: `${pw}mm`, height: `${ph}mm`, padding: (8 + offsetY) + 'mm 0 8mm', background: '#fff', pageBreakAfter: pi < pages.length - 1 ? 'always' : 'auto' }}>
+              <div className="grid relative mx-auto" style={{ width: `${needW}mm`, gridTemplateColumns: `repeat(${cols}, ${cw}mm)`, gridAutoRows: `${ch}mm`, gap: `${cardGap}mm`, justifyContent: 'center' }}>
                 {cells.map((it, li) => cell(it, pi * perPage + li, false, 'pr'))}
-                <GridLines cols={cols} rows={rows} cw={cw} ch={ch} style={effGuides} color={guideColor} thick={thick} len={tickLen} count={dashCount} dash={dashLen} gap={gapLen} />
+                <GridLines cols={cols} rows={rows} cw={cw} ch={ch} spacing={cardGap} style={effGuides} color={guideColor} thick={thick} len={tickLen} count={dashCount} dash={dashLen} gap={gapLen} />
               </div>
             </div>
           ))}

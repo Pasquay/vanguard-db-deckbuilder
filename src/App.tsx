@@ -5,15 +5,19 @@ import DecksPage from './components/DecksPage.tsx'
 import Proxies from './components/Proxies.tsx'
 import CardCreator from './components/CardCreator.tsx'
 import SetsPage from './components/SetsPage.tsx'
-import { IconChevronDown, IconChevronRight, IconChevronsLeft, IconChevronsRight, IconGrid, IconHammer, IconLayers, IconLibrary, IconMoon, IconPackage, IconPrinter, IconSun, IconSwords } from './components/icons.tsx'
+import SettingsPage from './components/SettingsPage.tsx'
+import { IconChevronDown, IconChevronRight, IconChevronsLeft, IconChevronsRight, IconGrid, IconHammer, IconLayers, IconLibrary, IconMoon, IconPackage, IconPrinter, IconSliders, IconSun, IconSwords } from './components/icons.tsx'
 import DeckBuilder, { type SavedDeck } from './components/DeckBuilder.tsx'
 import type { CardRecord, IndexMeta } from './lib/types.ts'
-import { fullUrl, KIND_ORDER } from './lib/types.ts'
+import { fullUrl, thumbUrl, KIND_ORDER } from './lib/types.ts'
 import { renderSkill } from './lib/skill.tsx'
 import { desktop } from './lib/desktop.ts'
 import { deckFileName } from './lib/decks.ts'
+import { useSettings } from './lib/settings.tsx'
+import { BAN_PRESETS, FORMATS, latestPreset } from './lib/rules.ts'
+import { DEFAULT_NAME_TEMPLATE, fillCreationCodes, fillName, isDynamicTemplate, nextDeckNumber, todayISO } from './lib/deckName.ts'
 
-type Tab = 'home' | 'db' | 'deck' | 'decks' | 'sets' | 'proxies' | 'creator'
+type Tab = 'home' | 'db' | 'deck' | 'decks' | 'sets' | 'proxies' | 'creator' | 'settings'
 
 const LS_KEY = 'vg-decks-v1'
 function loadDecks(): SavedDeck[] {
@@ -142,6 +146,16 @@ export default function App() {
 
   const byNumber = useMemo(() => new Map(cards.map((c) => [c.card_number, c])), [cards])
 
+  const { settings } = useSettings()
+  // Era scope: hidden eras drop out of the browse screens. Decks and proxies still use every card (byNumber).
+  const browse = useMemo(() => {
+    if (!meta) return null
+    const hidden = new Set(settings.hiddenEras.filter((n) => meta.eras.some((e) => e.name === n)))
+    if (hidden.size === 0 || hidden.size >= meta.eras.length) return { cards, meta }
+    const shown = cards.filter((c) => !hidden.has(c.era))
+    return { cards: shown, meta: { ...meta, eras: meta.eras.filter((e) => !hidden.has(e.name)), total: shown.length } }
+  }, [cards, meta, settings.hiddenEras])
+
   // Persist every deck to <CardDB>/decks/[ERA] Vanguard.json (debounced);
   // delete files for decks removed in the app.
   useEffect(() => {
@@ -186,9 +200,19 @@ export default function App() {
   }
 
   const newDeck = () => {
+    // New-deck defaults come from Settings > Page defaults > Deck Builder.
+    const nd = settings.deckBuilder
+    const format = FORMATS.find((f) => f.id === nd.newFormat) ?? FORMATS[FORMATS.length - 1]
+    const banlist = BAN_PRESETS.find((p) => p.id === nd.newBanlist && p.region === nd.newRegion)
+      ?? BAN_PRESETS.find((p) => p.id === latestPreset(nd.newRegion))!
+    const values = { format: format.label, region: nd.newRegion }
+    const date = todayISO()
+    const template = nd.newName.trim() || DEFAULT_NAME_TEMPLATE
+    const fixed = fillCreationCodes(template, nextDeckNumber(template, date, decks, values), date)
     const d: SavedDeck = {
-      id: uid(), name: `New Deck ${decks.length + 1}`, formatId: 'pre-lb',
-      strictness: 'strict', region: 'EN', asOf: '2012-09-01', asOfPreset: 'en-prelb',
+      id: uid(), name: fillName(fixed, values), nameTemplate: isDynamicTemplate(fixed) ? fixed : undefined,
+      formatId: format.id, strictness: nd.newStrictness, region: nd.newRegion,
+      asOf: banlist.date, asOfPreset: banlist.id,
       main: {}, starter: null, cover: null, updatedAt: Date.now(),
     }
     setDecks((p) => [...p, d])
@@ -218,7 +242,7 @@ export default function App() {
   }, [lightbox])
 
   if (loadError) return <div className="p-8 text-sm text-red-300">{loadError}</div>
-  if (!meta) return <div className="p-8 text-sm text-slate-400">Loading cards…</div>
+  if (!meta || !browse) return <div className="p-8 text-sm text-slate-400">Loading cards…</div>
 
   return (
     <div className="flex h-screen overflow-hidden">
@@ -239,7 +263,7 @@ export default function App() {
                   <IconSwords className="w-6 h-6 shrink-0 text-amber-400" />
                   <span>Vanguard <span className="text-amber-400">DB</span></span>
                 </div>
-                <div className="text-xs text-slate-500">{meta.total} cards · {meta.eras.length} era{meta.eras.length > 1 ? 's' : ''}</div>
+                <div className="text-xs text-slate-500">{browse.meta.total} cards · {browse.meta.eras.length} era{browse.meta.eras.length > 1 ? 's' : ''}</div>
               </button>
               <button
                 onClick={() => setNavCollapsed(true)}
@@ -275,7 +299,7 @@ export default function App() {
           <>
             <div className="px-4 pt-3 pb-1 text-xs uppercase tracking-wider text-slate-500 font-semibold">Sets</div>
             <div className="flex-1 overflow-y-auto thin-scroll px-2 pb-3 min-h-0">
-              {meta.eras.map((e) => {
+              {browse.meta.eras.map((e) => {
                 const eraOpen = openEras.has(e.name)
                 return (
                 <div key={e.name} className="mb-1">
@@ -335,38 +359,49 @@ export default function App() {
           </>
         )}
         <div className="p-2 border-t border-slate-800 mt-auto space-y-1.5">
-          <div className="px-1 text-[10px] text-slate-600" title="Build timestamp — quote this when reporting bugs">
-            build {typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'dev'}
-          </div>
+          {!navCollapsed && (
+            <div className="px-1 text-[10px] text-slate-600" title="Build timestamp — quote this when reporting bugs">
+              build {typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : 'dev'}
+            </div>
+          )}
           {desktop && !navCollapsed && (
-            <div className="px-1">
-              <div className="text-[11px] text-slate-500 truncate" title={cardDbDir ?? 'No CardDB folder selected'}>
+            <div>
+              <div className="px-1 text-[11px] text-slate-500 truncate" title={cardDbDir ?? 'No CardDB folder selected'}>
                 CardDB: {cardDbDir ? cardDbDir.split(/[/\\]/).slice(-2).join('/') : 'not set'}
               </div>
-              <div className="flex gap-1 mt-1">
-                <button onClick={changeFolder} title="Locate your CardDB folder" className="flex-1 text-xs px-2 py-1 rounded border border-slate-800 text-slate-300 hover:border-slate-500">
+              <div className="flex gap-1.5 mt-1">
+                <button onClick={changeFolder} title="Locate your CardDB folder" className="flex-1 text-sm px-2 py-1.5 rounded border border-slate-800 text-slate-300 hover:border-slate-500">
                   Change…
                 </button>
-                <button onClick={rescan} disabled={rescanning} title="Rebuild the card index from your CardDB" className="flex-1 text-xs px-2 py-1 rounded border border-slate-800 text-slate-300 hover:border-slate-500 disabled:opacity-50">
+                <button onClick={rescan} disabled={rescanning} title="Rebuild the card index from your CardDB" className="flex-1 text-sm px-2 py-1.5 rounded border border-slate-800 text-slate-300 hover:border-slate-500 disabled:opacity-50">
                   {rescanning ? 'Scanning…' : 'Rescan'}
                 </button>
               </div>
-              {rescanMsg && <div className="text-[11px] text-red-300 mt-1">{rescanMsg}</div>}
+              {rescanMsg && <div className="px-1 text-[11px] text-red-300 mt-1">{rescanMsg}</div>}
             </div>
           )}
-          <button
-            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-            title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="w-full flex items-center justify-center gap-2 text-sm px-2 py-1.5 rounded border border-slate-800 text-slate-300 hover:border-amber-400/60"
-          >
-            {theme === 'dark' ? <IconSun /> : <IconMoon />}
-            {navCollapsed ? '' : (theme === 'dark' ? 'Light mode' : 'Dark mode')}
-          </button>
+          <div className={`flex gap-1.5 ${navCollapsed ? 'flex-col' : ''}`}>
+            <button
+              onClick={() => setTab('settings')}
+              title="Settings"
+              className={`${navCollapsed ? 'w-full' : 'flex-1'} flex items-center justify-center gap-2 text-sm px-2 py-1.5 rounded border ${tab === 'settings' ? 'bg-amber-400 text-white border-amber-400 font-semibold' : 'border-slate-800 text-slate-300 hover:border-amber-400/60'}`}
+            >
+              <IconSliders />
+              {navCollapsed ? '' : 'Settings'}
+            </button>
+            <button
+              onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+              title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              className={`${navCollapsed ? 'w-full' : 'w-10 shrink-0'} flex items-center justify-center py-1.5 rounded border border-slate-800 text-slate-300 hover:border-amber-400/60`}
+            >
+              {theme === 'dark' ? <IconSun /> : <IconMoon />}
+            </button>
+          </div>
         </div>
       </aside>
 
       <main className="flex-1 flex min-w-0 min-h-0">
-        {tab === 'home' && <HomePage meta={meta} decks={decks} go={(t) => setTab(t)} />}
+        {tab === 'home' && <HomePage meta={browse.meta} decks={decks} go={(t) => setTab(t)} />}
         {tab === 'db' && (
           <div className="flex-1 min-w-0 p-3 flex flex-col min-h-0">
             {preset && (
@@ -378,8 +413,8 @@ export default function App() {
             <div className="flex-1 min-h-0">
               <Searcher
                 key={preset ? `${preset.era}-${preset.set ?? ''}` : 'all'}
-                cards={cards}
-                meta={meta}
+                cards={browse.cards}
+                meta={browse.meta}
                 selected={selected}
                 onSelect={setSelected}
                 onZoom={zoom}
@@ -410,16 +445,21 @@ export default function App() {
             onProxy={(id) => { setProxyDeckId(id); setTab('proxies') }}
             onZoom={zoom}
             onNew={newDeck}
+            onAddDeck={(d, open) => {
+              setDecks((p) => [...p, d])
+              if (open) { setActiveId(d.id); setTab('deck') }
+            }}
             onDuplicate={(d) => setDecks((p) => [...p, { ...d, id: uid(), name: `${d.name} (copy)`, main: { ...d.main }, updatedAt: Date.now() }])}
             onDelete={(d) => {
-              if (!confirm(`Delete "${d.name}"?`)) return
+              if (settings.decks.confirmDelete && !confirm(`Delete "${d.name}"?`)) return
               setDecks((p) => p.filter((x) => x.id !== d.id))
               if (activeId === d.id) setActiveId(null)
             }}
           />
         )}
-        {tab === 'sets' && <SetsPage meta={meta} byNumber={byNumber} goSet={goSet} onZoom={zoom} navCollapsed={navCollapsed} />}
+        {tab === 'sets' && <SetsPage meta={browse.meta} byNumber={byNumber} goSet={goSet} onZoom={zoom} navCollapsed={navCollapsed} />}
         {tab === 'creator' && <CardCreator />}
+        {tab === 'settings' && <SettingsPage cards={cards} meta={meta} />}
         {tab === 'proxies' && (
           <Proxies key={proxyDeckId ?? activeId ?? 'none'} decks={decks} initialId={proxyDeckId ?? activeId} byNumber={byNumber} />
         )}
@@ -458,7 +498,7 @@ export default function App() {
 
             <div className={`shrink-0 ${lbWide ? 'w-[34rem]' : 'w-96'} bg-black flex items-center justify-center p-4 rounded-l-2xl`}>
               <img
-                src={fullUrl(lightbox.card)}
+                src={settings.zoomQuality === 'original' ? thumbUrl(lightbox.card) : fullUrl(lightbox.card)}
                 alt={lightbox.card.name}
                 onLoad={(e) => setLbWide(e.currentTarget.naturalWidth > e.currentTarget.naturalHeight)}
                 loading="eager"

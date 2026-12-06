@@ -5,6 +5,9 @@ import CardImg from './CardImg.tsx'
 import { IconCopy, IconPrinter, IconTrash, IconChevronDown, IconChevronRight } from './icons.tsx'
 import { deckCover, type SavedDeck } from './DeckBuilder.tsx'
 import type { IndexMeta } from '../lib/types.ts'
+import { useSettings } from '../lib/settings.tsx'
+import { CheckDropdown } from './Searcher.tsx'
+import { isShut, mineInit, officialInit, saveLast, subInit, tournamentInit, useScrollMemory, zebra } from '../lib/deckLists.ts'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 type DecksSub = 'mine' | 'official' | 'tournament' | 'community'
@@ -77,6 +80,15 @@ function deckMainClan(d: SavedDeck, byNumber: Map<string, CardRecord>): string {
     m.set(k, (m.get(k) ?? 0) + n)
   }
   return [...m.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'No clan'
+}
+
+function deckNation(d: SavedDeck, byNumber: Map<string, CardRecord>): string {
+  const m = new Map<string, number>()
+  for (const [num, n] of Object.entries(d.main)) {
+    const k = byNumber.get(num)?.nation
+    if (k) m.set(k, (m.get(k) ?? 0) + n)
+  }
+  return [...m.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? deckCover(d, byNumber)?.nation ?? 'No nation'
 }
 
 function deckEra(d: SavedDeck, meta: IndexMeta): string {
@@ -160,14 +172,18 @@ function DeckModal({ deck: rawDeck, byNumber, onClose, onAddToDeck, onZoom, onSt
   deck: PreconRecord
   byNumber: Map<string, CardRecord>
   onClose: () => void
-  onAddToDeck: (d: SavedDeck) => void
+  onAddToDeck: (d: SavedDeck, open: boolean) => void
 }) {
-  const [cols, setCols] = useState(8)
-  const [sortBy, setSortBy] = useState<'number' | 'grade' | 'power' | 'name' | 'trigger'>('grade')
-  const [groupBy, setGroupBy] = useState<'none' | 'grade' | 'type' | 'trigger'>('none')
-  const [sortAsc, setSortAsc] = useState(true)
+  // Starting values come from Settings > Page defaults > Decks > Deck preview popup.
+  const { settings } = useSettings()
+  const dk = settings.decks
+  const [cols, setCols] = useState(dk.previewCols)
+  const [sortBy, setSortBy] = useState<'number' | 'grade' | 'power' | 'name' | 'trigger'>(dk.previewSort)
+  const [groupBy, setGroupBy] = useState<'none' | 'grade' | 'type' | 'trigger'>(dk.previewGroup)
+  const [sortAsc, setSortAsc] = useState(dk.previewSortDir !== 'desc')
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
-  const [viewMode, setViewMode] = useState<'individual' | 'stacked'>('individual')
+  const [viewMode, setViewMode] = useState<'individual' | 'stacked'>(dk.previewLayout === 'stack' ? 'stacked' : 'individual')
+  const [added, setAdded] = useState(false)
   const [zoomed, setZoomed] = useState<CardRecord | null>(null)
   const deck = useMemo(() => splitGZone(rawDeck, byNumber), [rawDeck, byNumber])
 
@@ -232,8 +248,14 @@ function DeckModal({ deck: rawDeck, byNumber, onClose, onAddToDeck, onZoom, onSt
       cover: deck.cover ?? null,
       updatedAt: Date.now(),
     }
-    onAddToDeck(copied)
-    onClose()
+    if (dk.afterAdd === 'builder') {
+      onAddToDeck(copied, true)
+      onClose()
+    } else {
+      onAddToDeck(copied, false)
+      setAdded(true)
+      window.setTimeout(() => setAdded(false), 2000)
+    }
   }
 
   return (
@@ -349,7 +371,7 @@ function DeckModal({ deck: rawDeck, byNumber, onClose, onAddToDeck, onZoom, onSt
               mainBody = (
                 <div className="space-y-4">
                   {[...grouped.entries()].map(([label, items]) => {
-                    const isCollapsed = collapsed.has(label)
+                    const isCollapsed = isShut(dk.previewGroupsOpen === 'open', collapsed, label)
                     return (
                       <div key={label}>
                         <button
@@ -396,7 +418,7 @@ function DeckModal({ deck: rawDeck, byNumber, onClose, onAddToDeck, onZoom, onSt
         {/* Footer */}
         <div className="px-5 py-3 border-t border-slate-800 flex justify-end">
           <button onClick={handleAddToDeck} disabled={isEmpty} className="px-4 py-2 rounded-lg bg-amber-400 text-white font-semibold text-sm hover:bg-amber-500 disabled:opacity-40 disabled:cursor-not-allowed">
-            + Add to My Decks &amp; Open in Builder
+            {added ? '✓ Added to My Decks' : dk.afterAdd === 'builder' ? '+ Add to My Decks & Open in Builder' : '+ Add to My Decks'}
           </button>
         </div>
       </div>
@@ -405,22 +427,28 @@ function DeckModal({ deck: rawDeck, byNumber, onClose, onAddToDeck, onZoom, onSt
 }
 
 // ── Official / Tournament / Community List ─────────────────────────────────────
-function PreconsList({ byNumber, navCollapsed, onOpen, onZoom }: {
+function PreconsList({ byNumber, navCollapsed, onAdd, onZoom }: {
   byNumber: Map<string, CardRecord>
   navCollapsed: boolean
-  onOpen: (d: SavedDeck) => void
+  onAdd: (d: SavedDeck, open: boolean) => void
   onZoom: (c: CardRecord, list: CardRecord[]) => void
 }) {
-  const [officialKind, setOfficialKind] = useState<OfficialKind>('trial')
+  // Starting values come from Settings > Page defaults > Decks.
+  const { settings } = useSettings()
+  const startOpen = settings.decks.groupsOpen === 'open'
+  const [init] = useState(() => officialInit(settings.decks))
+  const [officialKind, setOfficialKind] = useState<OfficialKind>(init.kind)
   const [precons, setPrecons] = useState<PreconRecord[]>([])
   const [loading, setLoading] = useState(true)
-  const [view, setView] = useState<'grid' | 'list'>('grid')
-  const [clanFilter, setClanFilter] = useState<Set<string>>(new Set())
-  const [clanOpen, setClanOpen] = useState(false)
-  const [groupBy, setGroupBy] = useState<'none' | 'clan' | 'era'>('era')
-  const [sortBy, setSortBy] = useState<'default' | 'name' | 'clan' | 'set'>('default')
-  const [sortAsc, setSortAsc] = useState(true)
+  const [view, setView] = useState<'grid' | 'list'>(init.view)
+  const [clanFilter, setClanFilter] = useState<Set<string>>(new Set(init.clans))
+  const [groupBy, setGroupBy] = useState<'none' | 'clan' | 'nation' | 'era'>(init.groupBy)
+  const [sortBy, setSortBy] = useState<'default' | 'name' | 'clan' | 'nation' | 'set'>(init.sortBy)
+  const [sortAsc, setSortAsc] = useState(init.sortAsc)
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
+  useEffect(() => {
+    saveLast('official', { kind: officialKind, view, groupBy, sortBy, sortAsc, clans: [...clanFilter] })
+  }, [officialKind, view, groupBy, sortBy, sortAsc, clanFilter])
   const [modal, setModal] = useState<PreconRecord | null>(null)
   const [previewZoom, setPreviewZoom] = useState<CardRecord | null>(null)
 
@@ -432,15 +460,7 @@ function PreconsList({ byNumber, navCollapsed, onOpen, onZoom }: {
       .finally(() => setLoading(false))
   }, [])
 
-  useEffect(() => {
-    if (!clanOpen) return
-    const handler = (e: MouseEvent) => {
-      const target = e.target as HTMLElement
-      if (!target.closest('.clan-dropdown')) setClanOpen(false)
-    }
-    window.addEventListener('mousedown', handler)
-    return () => window.removeEventListener('mousedown', handler)
-  }, [clanOpen])
+
 
   const filtered = precons.filter((d) => d.kind === officialKind)
   const clans = [...new Set(filtered.map((d) => d.clan ?? '').filter(Boolean))].sort()
@@ -450,6 +470,7 @@ function PreconsList({ byNumber, navCollapsed, onOpen, onZoom }: {
     : [...clanFilteredBase].sort((a, b) => {
         const cmp = sortBy === 'name' ? a.name.localeCompare(b.name, undefined, { numeric: true })
           : sortBy === 'clan' ? (a.clan ?? '').localeCompare(b.clan ?? '') || a.name.localeCompare(b.name)
+          : sortBy === 'nation' ? deckNation(a, byNumber).localeCompare(deckNation(b, byNumber)) || a.name.localeCompare(b.name)
           : a.set.localeCompare(b.set, undefined, { numeric: true }) || a.name.localeCompare(b.name)
         return sortAsc ? cmp : -cmp
       })
@@ -459,6 +480,15 @@ function PreconsList({ byNumber, navCollapsed, onOpen, onZoom }: {
       const m = new Map<string, PreconRecord[]>()
       for (const d of clanFiltered) {
         const k = d.clan ?? 'Unknown'
+        if (!m.has(k)) m.set(k, [])
+        m.get(k)!.push(d)
+      }
+      return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([key, items]) => ({ key, items }))
+    }
+    if (groupBy === 'nation') {
+      const m = new Map<string, PreconRecord[]>()
+      for (const d of clanFiltered) {
+        const k = deckNation(d, byNumber)
         if (!m.has(k)) m.set(k, [])
         m.get(k)!.push(d)
       }
@@ -474,7 +504,7 @@ function PreconsList({ byNumber, navCollapsed, onOpen, onZoom }: {
       return [...m.entries()].map(([key, items]) => ({ key, items }))
     }
     return [{ key: '', items: clanFiltered }]
-  }, [clanFiltered, groupBy])
+  }, [clanFiltered, groupBy, byNumber])
 
   const flat = useMemo(() => groups.flatMap((g) => g.items), [groups])
   const toggleGroup = (k: string) => setCollapsedGroups((prev) => { const n = new Set(prev); if (n.has(k)) n.delete(k); else n.add(k); return n })
@@ -507,12 +537,12 @@ function PreconsList({ byNumber, navCollapsed, onOpen, onZoom }: {
     )
   }
 
-  const row = (d: PreconRecord) => {
+  const row = (d: PreconRecord, i: number) => {
     const total = Object.values(d.main).reduce((s, n) => s + n, 0)
     const feat = preconFeatured(d, byNumber, navCollapsed ? 8 : 6)
     const cl = feat.map((c) => c.clan).filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(' · ')
     return (
-      <div key={d.id} className="flex items-center gap-4 border border-slate-800 rounded-xl px-5 py-4 bg-slate-950/50">
+      <div key={d.id} className={`flex items-center gap-4 border-b border-slate-800/60 last:border-b-0 px-5 py-4 ${zebra(i)}`}>
         <button onClick={() => setModal(d)} className="w-64 shrink-0 text-left">
           <div className="text-[15px] font-bold leading-snug">{d.name}</div>
           <div className="text-xs text-slate-500 mt-1">{d.clan ? `${d.clan} · ` : ''}{d.set} · {total > 0 ? `${total}/50` : 'coming soon'} → view deck</div>
@@ -549,35 +579,21 @@ function PreconsList({ byNumber, navCollapsed, onOpen, onZoom }: {
         <div className="ml-auto flex items-center gap-2">
           <div className="flex rounded overflow-hidden border border-slate-700 text-sm">
             {(['grid', 'list'] as const).map((v) => (
-              <button key={v} onClick={() => setView(v)} className={`px-2.5 py-1 capitalize ${view === v ? 'bg-amber-400 text-white font-semibold' : 'text-slate-300 hover:bg-slate-800'}`}>{v}</button>
+              <button key={v} onClick={() => setView(v)} className={`px-2.5 py-1 capitalize ${view === v ? 'bg-amber-400 text-white font-semibold' : 'text-slate-300 hover:bg-slate-800'}`}>{v === 'list' ? 'rows' : v}</button>
             ))}
           </div>
-          <div className="relative clan-dropdown">
-            <button onClick={() => setClanOpen((v) => !v)} className={`text-sm bg-slate-900 border rounded px-2 py-1 flex items-center gap-1.5 ${clanFilter.size > 0 ? 'border-amber-400 text-amber-200' : 'border-slate-700 text-slate-300'}`}>
-              {clanFilter.size === 0 ? 'Clan: all' : `Clan: ${clanFilter.size}`}
-              <span className="text-xs">▾</span>
-            </button>
-            {clanOpen && (
-              <div className="absolute top-full left-0 mt-1 z-20 bg-slate-900 border border-slate-700 rounded-lg shadow-xl min-w-[180px] max-h-64 overflow-y-auto thin-scroll">
-                <button onClick={() => setClanFilter(new Set())} className="w-full text-left px-3 py-1.5 text-xs text-slate-400 hover:text-white hover:bg-slate-800 border-b border-slate-800">Clear all</button>
-                {clans.map((c) => (
-                  <label key={c} className="flex items-center gap-2 px-3 py-1.5 hover:bg-slate-800 cursor-pointer">
-                    <input type="checkbox" checked={clanFilter.has(c)} onChange={() => setClanFilter((prev) => { const next = new Set(prev); if (next.has(c)) next.delete(c); else next.add(c); return next })} className="accent-amber-400" />
-                    <span className="text-sm text-slate-300">{c}</span>
-                  </label>
-                ))}
-              </div>
-            )}
-          </div>
+          <CheckDropdown popover="left" title="Clan" options={clans} active={[...clanFilter]} onToggle={(v) => setClanFilter((prev) => { const next = new Set(prev); const s = String(v); if (next.has(s)) next.delete(s); else next.add(s); return next })} onClear={() => setClanFilter(new Set())} />
           <select value={groupBy} onChange={(e) => setGroupBy(e.target.value as 'none' | 'clan' | 'era')} className="text-sm bg-slate-900 border border-slate-700 rounded px-2 py-1">
             <option value="none">Group: none</option>
             <option value="clan">Group: clan</option>
+            <option value="nation">Group: nation</option>
             <option value="era">Group: era</option>
           </select>
           <select value={sortBy} onChange={(e) => { setSortBy(e.target.value as typeof sortBy); setSortAsc(true) }} className="text-sm bg-slate-900 border border-slate-700 rounded px-2 py-1">
             <option value="default">Sort: default</option>
             <option value="name">Sort: name</option>
             <option value="clan">Sort: clan</option>
+            <option value="nation">Sort: nation</option>
             <option value="set">Sort: set</option>
           </select>
           <button onClick={() => setSortAsc((v) => !v)} title={sortAsc ? 'Ascending' : 'Descending'} className="w-7 h-7 flex items-center justify-center rounded border border-slate-700 text-slate-300 hover:border-amber-400 hover:text-amber-400 text-base">
@@ -590,7 +606,7 @@ function PreconsList({ byNumber, navCollapsed, onOpen, onZoom }: {
         <div className="text-slate-500 text-sm text-center mt-16">No decks yet for this category.</div>
       ) : (
         groups.map((g) => {
-          const isOpen = !collapsedGroups.has(g.key)
+          const isOpen = !isShut(startOpen, collapsedGroups, g.key)
           return (
             <div key={g.key || 'all'} className="mb-4">
               {g.key && (
@@ -600,7 +616,7 @@ function PreconsList({ byNumber, navCollapsed, onOpen, onZoom }: {
                 </button>
               )}
               {isOpen && (view === 'list'
-                ? <div className="grid gap-2">{g.items.map(row)}</div>
+                ? <div className="rounded-lg border border-slate-800 overflow-hidden">{g.items.map(row)}</div>
                 : <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(${navCollapsed ? 6 : 5}, minmax(0, 1fr))` }}>{g.items.map(tile)}</div>
               )}
             </div>
@@ -608,7 +624,7 @@ function PreconsList({ byNumber, navCollapsed, onOpen, onZoom }: {
         })
       )}
 
-      {modal && <DeckModal deck={modal} byNumber={byNumber} splitStarter onZoom={onZoom} onStep={stepModal} position={`${flat.findIndex((d) => d.id === modal.id) + 1} / ${flat.length}`} onClose={() => setModal(null)} onAddToDeck={(d) => { onOpen(d) }} />}
+      {modal && <DeckModal deck={modal} byNumber={byNumber} splitStarter onZoom={onZoom} onStep={stepModal} position={`${flat.findIndex((d) => d.id === modal.id) + 1} / ${flat.length}`} onClose={() => setModal(null)} onAddToDeck={onAdd} />}
 
       {previewZoom && (
         <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-6" onClick={() => setPreviewZoom(null)}>
@@ -631,24 +647,21 @@ function MyDecksList({ decks, byNumber, meta, onOpen, onProxy, onNew, onDuplicat
   onDuplicate: (d: SavedDeck) => void
   onDelete: (d: SavedDeck) => void
 }) {
-  const [view, setView] = useState<'list' | 'grid'>('grid')
+  // Starting values come from Settings > Page defaults > Decks.
+  const { settings } = useSettings()
+  const startOpen = settings.decks.groupsOpen === 'open'
+  const [init] = useState(() => mineInit(settings.decks))
+  const [view, setView] = useState<'list' | 'grid'>(init.view)
   const [search, setSearch] = useState('')
-  const [clanFilter, setClanFilter] = useState<Set<string>>(new Set())
-  const [clanOpen, setClanOpen] = useState(false)
-  const [groupBy, setGroupBy] = useState<'none' | 'clan' | 'era'>('era')
-  const [sortBy, setSortBy] = useState<'name' | 'clan' | 'modified' | 'cards'>('name')
-  const [sortAsc, setSortAsc] = useState(true)
+  const [clanFilter, setClanFilter] = useState<Set<string>>(new Set(init.clans))
+  const [groupBy, setGroupBy] = useState<'none' | 'clan' | 'nation' | 'era'>(init.groupBy)
+  const [sortBy, setSortBy] = useState<'name' | 'clan' | 'nation' | 'modified' | 'cards'>(init.sortBy)
+  const [sortAsc, setSortAsc] = useState(init.sortAsc)
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
-
   useEffect(() => {
-    if (!clanOpen) return
-    const handler = (e: MouseEvent) => {
-      const target = e.target as HTMLElement
-      if (!target.closest('.clan-dropdown')) setClanOpen(false)
-    }
-    window.addEventListener('mousedown', handler)
-    return () => window.removeEventListener('mousedown', handler)
-  }, [clanOpen])
+    saveLast('mine', { view, groupBy, sortBy, sortAsc, clans: [...clanFilter] })
+  }, [view, groupBy, sortBy, sortAsc, clanFilter])
+
 
   const clans = useMemo(() => {
     const s = new Set<string>()
@@ -668,6 +681,7 @@ function MyDecksList({ decks, byNumber, meta, onOpen, onProxy, onNew, onDuplicat
   const sorted = [...filtered].sort((a, b) => {
     const cmp = sortBy === 'name' ? a.name.localeCompare(b.name, undefined, { numeric: true })
       : sortBy === 'clan' ? deckMainClan(a, byNumber).localeCompare(deckMainClan(b, byNumber)) || a.name.localeCompare(b.name)
+      : sortBy === 'nation' ? deckNation(a, byNumber).localeCompare(deckNation(b, byNumber)) || a.name.localeCompare(b.name)
       : sortBy === 'modified' ? (a.updatedAt ?? 0) - (b.updatedAt ?? 0)
       : Object.values(a.main).reduce((s, n) => s + n, 0) - Object.values(b.main).reduce((s, n) => s + n, 0)
     return sortAsc ? cmp : -cmp
@@ -677,7 +691,7 @@ function MyDecksList({ decks, byNumber, meta, onOpen, onProxy, onNew, onDuplicat
     if (groupBy === 'none') return [{ key: '', items: sorted }]
     const m = new Map<string, SavedDeck[]>()
     for (const d of sorted) {
-      const k = groupBy === 'clan' ? deckMainClan(d, byNumber) : deckEra(d, meta)
+      const k = groupBy === 'clan' ? deckMainClan(d, byNumber) : groupBy === 'nation' ? deckNation(d, byNumber) : deckEra(d, meta)
       if (!m.has(k)) m.set(k, [])
       m.get(k)!.push(d)
     }
@@ -688,10 +702,10 @@ function MyDecksList({ decks, byNumber, meta, onOpen, onProxy, onNew, onDuplicat
 
   const deckTotal = (d: SavedDeck) => Object.values(d.main).reduce((s, n) => s + n, 0)
 
-  const row = (d: SavedDeck) => {
+  const row = (d: SavedDeck, i: number) => {
     const cover = deckCover(d, byNumber)
     return (
-      <div key={d.id} onDoubleClick={() => onOpen(d.id)} title="Double-click to open" className="flex items-center gap-3 border border-slate-800 rounded-lg px-3 py-2 bg-slate-950/50">
+      <div key={d.id} onDoubleClick={() => onOpen(d.id)} title="Double-click to open" className={`flex items-center gap-3 border-b border-slate-800/60 last:border-b-0 px-3 py-2 ${zebra(i)}`}>
         <CardImg src={cover ? thumbUrl(cover) : ''} alt="" className="w-10 h-14 object-cover rounded bg-slate-800 shrink-0" />
         <div className="flex-1 min-w-0">
           <div className="text-[15px] font-semibold truncate">{d.name}</div>
@@ -739,34 +753,20 @@ function MyDecksList({ decks, byNumber, meta, onOpen, onProxy, onNew, onDuplicat
         <div className="flex items-center gap-2 shrink-0">
           <div className="flex rounded overflow-hidden border border-slate-700 text-sm">
             {(['grid', 'list'] as const).map((v) => (
-              <button key={v} onClick={() => setView(v)} className={`px-2.5 py-1 capitalize ${view === v ? 'bg-amber-400 text-white font-semibold' : 'text-slate-300 hover:bg-slate-800'}`}>{v}</button>
+              <button key={v} onClick={() => setView(v)} className={`px-2.5 py-1 capitalize ${view === v ? 'bg-amber-400 text-white font-semibold' : 'text-slate-300 hover:bg-slate-800'}`}>{v === 'list' ? 'rows' : v}</button>
             ))}
           </div>
-          <div className="relative clan-dropdown">
-            <button onClick={() => setClanOpen((v) => !v)} className={`text-sm bg-slate-900 border rounded px-2 py-1 flex items-center gap-1.5 ${clanFilter.size > 0 ? 'border-amber-400 text-amber-200' : 'border-slate-700 text-slate-300'}`}>
-              {clanFilter.size === 0 ? 'Clan: all' : `Clan: ${clanFilter.size}`}
-              <span className="text-xs">▾</span>
-            </button>
-            {clanOpen && (
-              <div className="absolute top-full right-0 mt-1 z-20 bg-slate-900 border border-slate-700 rounded-lg shadow-xl min-w-[180px] max-h-64 overflow-y-auto thin-scroll">
-                <button onClick={() => setClanFilter(new Set())} className="w-full text-left px-3 py-1.5 text-xs text-slate-400 hover:text-white hover:bg-slate-800 border-b border-slate-800">Clear all</button>
-                {clans.map((c) => (
-                  <label key={c} className="flex items-center gap-2 px-3 py-1.5 hover:bg-slate-800 cursor-pointer">
-                    <input type="checkbox" checked={clanFilter.has(c)} onChange={() => setClanFilter((prev) => { const next = new Set(prev); if (next.has(c)) next.delete(c); else next.add(c); return next })} className="accent-amber-400" />
-                    <span className="text-sm text-slate-300">{c}</span>
-                  </label>
-                ))}
-              </div>
-            )}
-          </div>
+          <CheckDropdown popover="right" title="Clan" options={clans} active={[...clanFilter]} onToggle={(v) => setClanFilter((prev) => { const next = new Set(prev); const s = String(v); if (next.has(s)) next.delete(s); else next.add(s); return next })} onClear={() => setClanFilter(new Set())} />
           <select value={groupBy} onChange={(e) => setGroupBy(e.target.value as 'none' | 'clan' | 'era')} className="text-sm bg-slate-900 border border-slate-700 rounded px-2 py-1">
             <option value="none">Group: none</option>
-            <option value="clan">Group: main clan</option>
+            <option value="clan">Group: clan</option>
+            <option value="nation">Group: nation</option>
             <option value="era">Group: era</option>
           </select>
           <select value={sortBy} onChange={(e) => { const v = e.target.value as typeof sortBy; setSortBy(v); setSortAsc(v !== 'modified') }} className="text-sm bg-slate-900 border border-slate-700 rounded px-2 py-1">
             <option value="name">Sort: name</option>
-            <option value="clan">Sort: main clan</option>
+            <option value="clan">Sort: clan</option>
+            <option value="nation">Sort: nation</option>
             <option value="modified">Sort: last modified</option>
             <option value="cards">Sort: card count</option>
           </select>
@@ -777,7 +777,7 @@ function MyDecksList({ decks, byNumber, meta, onOpen, onProxy, onNew, onDuplicat
       </div>
       {decks.length === 0 && <div className="text-sm text-slate-500">No decks yet.</div>}
       {groups.map((g) => {
-        const isOpen = !collapsedGroups.has(g.key)
+        const isOpen = !isShut(startOpen, collapsedGroups, g.key)
         return (
           <div key={g.key || 'all'} className="mb-3">
             {g.key && (
@@ -787,7 +787,7 @@ function MyDecksList({ decks, byNumber, meta, onOpen, onProxy, onNew, onDuplicat
               </button>
             )}
             {isOpen && (view === 'list'
-              ? <div className="grid gap-2">{g.items.map(row)}</div>
+              ? <div className="rounded-lg border border-slate-800 overflow-hidden">{g.items.map(row)}</div>
               : <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))' }}>{g.items.map(tile)}</div>
             )}
           </div>
@@ -851,10 +851,10 @@ function budgetSubs(subs: TSub[], limit: number) {
   return out
 }
 
-function TournamentList({ byNumber, navCollapsed, onOpen, onZoom }: {
+function TournamentList({ byNumber, navCollapsed, onAdd, onZoom }: {
   byNumber: Map<string, CardRecord>
   navCollapsed: boolean
-  onOpen: (d: SavedDeck) => void
+  onAdd: (d: SavedDeck, open: boolean) => void
   onZoom: (c: CardRecord, list: CardRecord[]) => void
 }) {
   const [decks, setDecks] = useState<TournamentDeckRecord[]>([])
@@ -862,19 +862,30 @@ function TournamentList({ byNumber, navCollapsed, onOpen, onZoom }: {
   const [catMap, setCatMap] = useState<Record<string, string>>({})
   const [modal, setModal] = useState<PreconRecord | null>(null)
   const [previewZoom, setPreviewZoom] = useState<CardRecord | null>(null)
-  const [formatFilter, setFormatFilter] = useState<string>('all')
-  const [nationFilter, setNationFilter] = useState<Set<string>>(new Set())
+  // Starting values come from Settings > Page defaults > Decks.
+  const { settings } = useSettings()
+  const startOpen = settings.decks.groupsOpen === 'open'
+  const [init] = useState(() => tournamentInit(settings.decks))
+  const [formatFilter, setFormatFilter] = useState<string>(init.format)
+  const [nationFilter, setNationFilter] = useState<Set<string>>(new Set(init.nations))
   const [search, setSearch] = useState('')
-  const [view, setView] = useState<'grid' | 'list'>('grid')
-  const [tCols, setTCols] = useState(6)
-  const [groupBy, setGroupBy] = useState<'none' | 'nation' | 'format' | 'year'>('year')
-  const [sortAsc, setSortAsc] = useState(true)
+  const [view, setView] = useState<'grid' | 'list'>(init.view)
+  const [tCols, setTCols] = useState(init.cols)
+  const [groupBy, setGroupBy] = useState<'none' | 'clan' | 'nation' | 'format' | 'year'>(init.groupBy)
+  const [sortBy, setSortBy] = useState<'default' | 'name' | 'clan' | 'nation'>(init.sortBy)
+  const [sortAsc, setSortAsc] = useState(init.sortAsc)
+  useEffect(() => {
+    saveLast('tournament', { view, groupBy, sortBy, sortAsc, format: formatFilter, nations: [...nationFilter] })
+  }, [view, groupBy, sortBy, sortAsc, formatFilter, nationFilter])
+  const tScroll = useScrollMemory('tournament', settings.decks.rememberState === 'last')
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
-  const [showFilters, setShowFilters] = useState(false)
-  const [filterW, setFilterW] = useState(220)
+  const [showFilters, setShowFilters] = useState(init.showFilters)
+  const [filterW, setFilterW] = useState(init.filterW)
+  useEffect(() => { saveLast('tournament', { cols: tCols, showFilters, filterW }) }, [tCols, showFilters, filterW])
   const [resizingFilters, setResizingFilters] = useState(false)
-  const PAGE = 100
-  const [shown, setShown] = useState<Record<string, number>>({})
+  const PAGE = init.pageSize
+  const [shown, setShown] = useState<Record<string, number>>(init.shown)
+  useEffect(() => { saveLast('tournament', { shown }) }, [shown])
   const limitFor = (k: string) => shown[k] ?? PAGE
   const showMore = (k: string, total: number, visible: number) => total > visible ? (
     <div className="flex justify-center mt-3">
@@ -914,7 +925,7 @@ function TournamentList({ byNumber, navCollapsed, onOpen, onZoom }: {
   const clans = nations.filter((n) => !NATIONS.has(n))
   const activeFilterCount = (formatFilter !== 'all' ? 1 : 0) + nationFilter.size
 
-  const filtered = useMemo(() => decks.filter((d) => {
+  const filteredRaw = useMemo(() => decks.filter((d) => {
     if (formatFilter !== 'all' && d.format !== formatFilter) return false
     if (nationFilter.size > 0 && !nationFilter.has(d.nation)) return false
     if (search.trim()) {
@@ -923,6 +934,17 @@ function TournamentList({ byNumber, navCollapsed, onOpen, onZoom }: {
     }
     return true
   }), [decks, formatFilter, nationFilter, search])
+
+  // Sort inside the groups. Default keeps the order of the data.
+  const filtered = useMemo(() => {
+    if (sortBy === 'default') return filteredRaw
+    const key = (d: TournamentDeckRecord) =>
+      sortBy === 'name' ? d.title : sortBy === 'clan' ? clanOf(d, byNumber) : categoryOf(d, byNumber, catMap)
+    return [...filteredRaw].sort((a, b) => {
+      const c = key(a).localeCompare(key(b), undefined, { numeric: true }) || a.title.localeCompare(b.title, undefined, { numeric: true })
+      return sortAsc ? c : -c
+    })
+  }, [filteredRaw, sortBy, sortAsc, byNumber, catMap])
 
   const eventTitle = (d: TournamentDeckRecord) => {
     const slug = d.event_url.replace(/^https?:\/\/[^/]+/, '').replace(/^\/|\/$/g, '')
@@ -960,6 +982,11 @@ function TournamentList({ byNumber, navCollapsed, onOpen, onZoom }: {
             .map(([k, v]) => ({ key: k, items: v })),
         }))
     }
+    if (groupBy === 'clan') {
+      return bucket(filtered, (d) => clanOf(d, byNumber))
+        .sort((a, b) => (a[0] === 'Unknown' ? 1 : b[0] === 'Unknown' ? -1 : cmp(a[0], b[0])))
+        .map(([key, items]) => ({ key, items, subgroups: null }))
+    }
     if (groupBy === 'nation') {
       return bucket(filtered, (d) => categoryOf(d, byNumber, catMap))
         .sort((a, b) => categoryRank(a[0]) - categoryRank(b[0]))
@@ -994,8 +1021,9 @@ function TournamentList({ byNumber, navCollapsed, onOpen, onZoom }: {
     if (i < 0) return
     setModal(tournamentToPrecon(flatT[(i + dir + flatT.length) % flatT.length]))
   }
-  const allCollapsed = allKeys.length > 0 && allKeys.every((k) => collapsedGroups.has(k)) && allKeys.every((k) => collapsedGroups.has(k))
-  const toggleAll = () => setCollapsedGroups(allCollapsed ? new Set() : new Set(allKeys))
+  const allCollapsed = allKeys.length > 0 && allKeys.every((k) => isShut(startOpen, collapsedGroups, k))
+  // The set holds groups flipped from the start state, so what "all open" and "all shut" mean depends on that start state.
+  const toggleAll = () => setCollapsedGroups(!allCollapsed === startOpen ? new Set(allKeys) : new Set())
 
   const tile = (d: TournamentDeckRecord) => {
     const precon = tournamentToPrecon(d)
@@ -1017,11 +1045,11 @@ function TournamentList({ byNumber, navCollapsed, onOpen, onZoom }: {
     )
   }
 
-  const row = (d: TournamentDeckRecord) => {
+  const row = (d: TournamentDeckRecord, i: number) => {
     const precon = tournamentToPrecon(d)
     const feat = preconFeatured(precon, byNumber, navCollapsed ? 8 : 6)
     return (
-      <div key={d.deck_code} className="flex items-center gap-4 border border-slate-800 rounded-xl px-5 py-4 bg-slate-950/50">
+      <div key={d.deck_code} className={`flex items-center gap-4 border-b border-slate-800/60 last:border-b-0 px-5 py-4 ${zebra(i)}`}>
         <button onClick={() => setModal(precon)} className="w-56 shrink-0 text-left">
           <div className="text-[15px] font-bold leading-snug">{d.title}</div>
           <div className="text-xs text-slate-500 mt-1">{d.clan || d.nation || 'Unknown'} · {placeLabel(d)} · {d.series} · {Object.values(d.main).reduce((s, n) => s + n, 0)} cards</div>
@@ -1066,43 +1094,9 @@ function TournamentList({ byNumber, navCollapsed, onOpen, onZoom }: {
                 </div>
               </div>
               {/* Nation */}
-              {trueNations.length > 0 && (
-                <div className="mb-3">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">
-                    Nation
-                    {[...nationFilter].some(n => NATIONS.has(n)) && (
-                      <button onClick={() => setNationFilter(prev => { const next = new Set(prev); trueNations.forEach(n => next.delete(n)); return next })} className="ml-2 text-amber-400 hover:text-amber-300 normal-case font-normal text-xs">Clear</button>
-                    )}
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    {trueNations.map((n) => (
-                      <label key={n} className="flex items-center gap-2 text-sm text-slate-300 hover:text-white cursor-pointer py-0.5 rounded hover:bg-slate-800 px-1">
-                        <input type="checkbox" className="accent-amber-400" checked={nationFilter.has(n)} onChange={() => setNationFilter((prev) => { const next = new Set(prev); if (next.has(n)) next.delete(n); else next.add(n); return next })} />
-                        {n}
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              )}
+              <CheckDropdown title="Nation" options={trueNations} active={[...nationFilter].filter((n) => NATIONS.has(n))} onToggle={(v) => setNationFilter((prev) => { const next = new Set(prev); const s = String(v); if (next.has(s)) next.delete(s); else next.add(s); return next })} onClear={() => setNationFilter((prev) => { const next = new Set(prev); trueNations.forEach((n) => next.delete(n)); return next })} />
               {/* Clan */}
-              {clans.length > 0 && (
-                <div className="mb-3">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">
-                    Clan
-                    {[...nationFilter].some(n => !NATIONS.has(n)) && (
-                      <button onClick={() => setNationFilter(prev => { const next = new Set(prev); clans.forEach(n => next.delete(n)); return next })} className="ml-2 text-amber-400 hover:text-amber-300 normal-case font-normal text-xs">Clear</button>
-                    )}
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    {clans.map((n) => (
-                      <label key={n} className="flex items-center gap-2 text-sm text-slate-300 hover:text-white cursor-pointer py-0.5 rounded hover:bg-slate-800 px-1">
-                        <input type="checkbox" className="accent-amber-400" checked={nationFilter.has(n)} onChange={() => setNationFilter((prev) => { const next = new Set(prev); if (next.has(n)) next.delete(n); else next.add(n); return next })} />
-                        {n}
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              )}
+              <CheckDropdown title="Clan" options={clans} active={[...nationFilter].filter((n) => !NATIONS.has(n))} onToggle={(v) => setNationFilter((prev) => { const next = new Set(prev); const s = String(v); if (next.has(s)) next.delete(s); else next.add(s); return next })} onClear={() => setNationFilter((prev) => { const next = new Set(prev); clans.forEach((n) => next.delete(n)); return next })} />
               {activeFilterCount > 0 && (
                 <button onClick={() => { setFormatFilter('all'); setNationFilter(new Set()) }} className="text-sm text-amber-300 hover:text-amber-200 mb-2">
                   Clear all filters ({activeFilterCount})
@@ -1140,14 +1134,21 @@ function TournamentList({ byNumber, navCollapsed, onOpen, onZoom }: {
               )}
               <div className="flex rounded overflow-hidden border border-slate-700 text-sm">
                 {(['grid', 'list'] as const).map((v) => (
-                  <button key={v} onClick={() => setView(v)} className={`px-2.5 py-1 capitalize ${view === v ? 'bg-amber-400 text-white font-semibold' : 'text-slate-300 hover:bg-slate-800'}`}>{v}</button>
+                  <button key={v} onClick={() => setView(v)} className={`px-2.5 py-1 capitalize ${view === v ? 'bg-amber-400 text-white font-semibold' : 'text-slate-300 hover:bg-slate-800'}`}>{v === 'list' ? 'rows' : v}</button>
                 ))}
               </div>
               <select value={groupBy} onChange={(e) => setGroupBy(e.target.value as typeof groupBy)} className="text-sm bg-slate-900 border border-slate-700 rounded px-2 py-1">
                 <option value="year">Group: year</option>
                 <option value="nation">Group: nation</option>
+                <option value="clan">Group: clan</option>
                 <option value="format">Group: format</option>
                 <option value="none">Group: none</option>
+              </select>
+              <select value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)} className="text-sm bg-slate-900 border border-slate-700 rounded px-2 py-1">
+                <option value="default">Sort: default</option>
+                <option value="name">Sort: name</option>
+                <option value="clan">Sort: clan</option>
+                <option value="nation">Sort: nation</option>
               </select>
               <button onClick={() => setSortAsc(v => !v)} title={sortAsc ? 'Ascending' : 'Descending'} className="w-7 h-7 flex items-center justify-center rounded border border-slate-700 text-slate-300 hover:border-amber-400 hover:text-amber-400 text-base">
                 {sortAsc ? '↑' : '↓'}
@@ -1155,13 +1156,13 @@ function TournamentList({ byNumber, navCollapsed, onOpen, onZoom }: {
             </div>
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto thin-scroll pr-1">
+          <div ref={tScroll.ref} onScroll={tScroll.onScroll} className="flex-1 min-h-0 overflow-y-auto thin-scroll pr-1">
             <div className="text-xs text-slate-500 mb-3">{filtered.length} deck{filtered.length !== 1 ? 's' : ''}</div>
             {filtered.length === 0 ? (
               <div className="text-slate-500 text-sm text-center mt-16">No decks match the current filters.</div>
             ) : (
               groups.map((g) => {
-                const isCollapsed = collapsedGroups.has(g.key)
+                const isCollapsed = isShut(startOpen, collapsedGroups, g.key)
                 const toggle = (k: string) => setCollapsedGroups(prev => {
                   const next = new Set(prev)
                   if (next.has(k)) next.delete(k)
@@ -1170,7 +1171,7 @@ function TournamentList({ byNumber, navCollapsed, onOpen, onZoom }: {
                 })
                 const renderItems = (items: TournamentDeckRecord[]) =>
                   view === 'list'
-                    ? <div className="grid gap-2">{items.map(row)}</div>
+                    ? <div className="rounded-lg border border-slate-800 overflow-hidden">{items.map(row)}</div>
                     : <div className="grid gap-3" style={tCols === 0 ? { gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))' } : { gridTemplateColumns: `repeat(${tCols}, minmax(0, 1fr))` }}>{items.map(tile)}</div>
                 const limit = limitFor(g.key || 'all')
                 const subs = g.subgroups ? budgetSubs(g.subgroups, limit) : null
@@ -1187,7 +1188,7 @@ function TournamentList({ byNumber, navCollapsed, onOpen, onZoom }: {
                     {!isCollapsed && (subs
                       ? subs.map((s) => {
                           const subKey = `${g.key}::${s.key}`
-                          const subCollapsed = collapsedGroups.has(subKey)
+                          const subCollapsed = isShut(startOpen, collapsedGroups, subKey)
                           return (
                             <div key={subKey} className="mb-3 pl-3 border-l border-slate-800">
                               <button onClick={() => toggle(subKey)} className="flex items-center gap-2 w-full text-left mb-2 group/sub">
@@ -1206,7 +1207,7 @@ function TournamentList({ byNumber, navCollapsed, onOpen, onZoom }: {
               })
             )}
           </div>
-          {modal && <DeckModal deck={modal} byNumber={byNumber} autoStarter onZoom={onZoom} onStep={stepModal} position={`${flatT.findIndex((d) => d.deck_code === modal.id) + 1} / ${flatT.length}`} onClose={() => setModal(null)} onAddToDeck={(d) => { onOpen(d) }} />}
+          {modal && <DeckModal deck={modal} byNumber={byNumber} autoStarter onZoom={onZoom} onStep={stepModal} position={`${flatT.findIndex((d) => d.deck_code === modal.id) + 1} / ${flatT.length}`} onClose={() => setModal(null)} onAddToDeck={onAdd} />}
           {previewZoom && (
             <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-6" onClick={() => setPreviewZoom(null)}>
               <img src={thumbUrl(previewZoom)} alt={previewZoom.name} className="max-h-[90vh] max-w-[90vw] object-contain rounded-lg shadow-2xl" onClick={(e) => e.stopPropagation()} />
@@ -1220,19 +1221,23 @@ function TournamentList({ byNumber, navCollapsed, onOpen, onZoom }: {
 }
 
 // ── Main Export ────────────────────────────────────────────────────────────────
-export default function DecksPage({ decks, byNumber, meta, navCollapsed, onOpen, onProxy, onZoom, onNew, onDuplicate, onDelete }: {
+export default function DecksPage({ decks, byNumber, meta, navCollapsed, onOpen, onAddDeck, onProxy, onZoom, onNew, onDuplicate, onDelete }: {
   decks: SavedDeck[]
   byNumber: Map<string, CardRecord>
   meta: IndexMeta
   navCollapsed: boolean
   onOpen: (id: string) => void
+  onAddDeck: (d: SavedDeck, open: boolean) => void
   onProxy: (id: string) => void
   onZoom: (c: CardRecord, list: CardRecord[]) => void
   onNew: () => void
   onDuplicate: (d: SavedDeck) => void
   onDelete: (d: SavedDeck) => void
 }) {
-  const [sub, setSub] = useState<DecksSub>('mine')
+  const { settings } = useSettings()
+  const [sub, setSub] = useState<DecksSub>(() => subInit(settings.decks))
+  useEffect(() => { saveLast('page', { sub }) }, [sub])
+  const scroll = useScrollMemory(`page-${sub}`, settings.decks.rememberState === 'last')
 
   const subTabs: { id: DecksSub; label: string; count?: number }[] = [
     { id: 'mine', label: 'Your Decks', count: decks.length },
@@ -1242,7 +1247,7 @@ export default function DecksPage({ decks, byNumber, meta, navCollapsed, onOpen,
   ]
 
   return (
-    <div className={`flex-1 flex flex-col min-h-0 p-4 thin-scroll ${sub === 'tournament' ? 'overflow-hidden' : 'overflow-y-auto'}`}>
+    <div ref={scroll.ref} onScroll={scroll.onScroll} className={`flex-1 flex flex-col min-h-0 p-4 thin-scroll ${sub === 'tournament' ? 'overflow-hidden' : 'overflow-y-auto'}`}>
       <div className={`w-full ${sub === 'tournament' ? 'flex-1 flex flex-col min-h-0' : ''}`}>
         <h1 className="text-2xl font-bold text-slate-100 mb-4">Decks</h1>
 
@@ -1272,10 +1277,10 @@ export default function DecksPage({ decks, byNumber, meta, navCollapsed, onOpen,
           />
         )}
         {sub === 'official' && (
-          <PreconsList byNumber={byNumber} navCollapsed={navCollapsed} onOpen={(d) => { onOpen(d.id) }} onZoom={onZoom} />
+          <PreconsList byNumber={byNumber} navCollapsed={navCollapsed} onAdd={onAddDeck} onZoom={onZoom} />
         )}
         {sub === 'tournament' && (
-          <TournamentList byNumber={byNumber} navCollapsed={navCollapsed} onOpen={(d) => { onOpen(d.id) }} onZoom={onZoom} />
+          <TournamentList byNumber={byNumber} navCollapsed={navCollapsed} onAdd={onAddDeck} onZoom={onZoom} />
         )}
         {sub === 'community' && (
           <div className="flex items-center justify-center h-64 text-slate-500 text-sm">🚧 Under construction</div>

@@ -33,7 +33,7 @@ function setKind(code) {
   if (/^(G-)?BT\d/i.test(code)) return 'Booster'
   if (/^(G-)?EB\d/i.test(code)) return 'Extra Booster'
   if (/^(G-)?CHB\d/i.test(code)) return 'Character Booster'
-  if (/^(G-)?CMB\d/i.test(code)) return 'Comic Booster'
+  if (/^(G-)?CB\d/i.test(code)) return 'Clan Booster'
   if (/^(G-)?FC\d/i.test(code)) return 'Fighters Collection'
   if (/^(G-)?(TD|SD|LD|TTD|MT)\d/i.test(code)) return 'Deck'
     if (isEventPromo(code)) return 'Event Promo'
