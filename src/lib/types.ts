@@ -1,4 +1,4 @@
-export const KIND_ORDER = ['Booster', 'Extra Booster', 'Clan Booster', 'Character Booster', 'Fighters Collection', 'Deck', 'Promo', 'Event Promo', 'Other']
+export const KIND_ORDER = ['Booster', 'Extra Booster', 'Clan Booster', 'Character Booster', 'Fighters Collection', 'Deck', 'Premium', 'V Premium', 'Promo', 'Event Promo', 'Other']
 
 export interface CardRecord {
   schema_version: string

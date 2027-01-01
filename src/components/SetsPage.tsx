@@ -6,7 +6,7 @@ import CardImg from './CardImg.tsx'
 import { useSettings } from '../lib/settings.tsx'
 import { IconChevronDown, IconChevronRight } from './icons.tsx'
 
-const KIND_ORDER = ['Booster', 'Extra Booster', 'Clan Booster', 'Character Booster', 'Fighters Collection', 'Deck', 'Promo', 'Event Promo', 'Other']
+const KIND_ORDER = ['Booster', 'Extra Booster', 'Clan Booster', 'Character Booster', 'Fighters Collection', 'Deck', 'Premium', 'V Premium', 'Promo', 'Event Promo', 'Other']
 
 type Section = 'sets' | 'meta' | 'stats'
 type Scope = 'overall' | string

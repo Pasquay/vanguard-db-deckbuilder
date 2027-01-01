@@ -30,6 +30,9 @@ function isEventPromo(code) {
 }
 // Universal product-type names, used in sidebar / filters / sets page alike.
 function setKind(code) {
+  // Premium-line products (P / V special series, premium decksets, premium title boosters)
+  if (/^(D-PS|D-PV|DZ-PS|DZ-TBP)\d/i.test(code)) return 'Premium'
+  if (/^(D-VS\d+|V-SS(01|05|07|08|09|10))$/i.test(code)) return 'V Premium'
   if (/^(G-)?BT\d/i.test(code)) return 'Booster'
   if (/^(G-)?EB\d/i.test(code)) return 'Extra Booster'
   if (/^(G-)?CHB\d/i.test(code)) return 'Character Booster'
