@@ -956,15 +956,33 @@ function TournamentList({ byNumber, navCollapsed, onAdd, onZoom }: {
   const clans = nations.filter((n) => !NATIONS.has(n))
   const activeFilterCount = (formatFilter !== 'all' ? 1 : 0) + nationFilter.size
 
-  const filteredRaw = useMemo(() => decks.filter((d) => {
-    if (formatFilter !== 'all' && d.format !== formatFilter) return false
-    if (nationFilter.size > 0 && !nationFilter.has(d.nation)) return false
-    if (search.trim()) {
-      const q = search.trim().toLowerCase()
-      if (!d.title.toLowerCase().includes(q) && !d.nation.toLowerCase().includes(q) && !d.event_url.toLowerCase().includes(q)) return false
+  // Searchable text per deck: title, nation/clan, event and the names of every card in main + G zone.
+  const deckText = useMemo(() => {
+    const m = new Map<TournamentDeckRecord, string>()
+    for (const d of decks) {
+      const names = new Set<string>()
+      for (const n of [...Object.keys(d.main), ...Object.keys(d.g_zone ?? {})]) {
+        const c = byNumber.get(n)
+        if (c) names.add(c.name)
+      }
+      m.set(d, [d.title, d.nation, d.clan ?? '', d.event_url, ...names].join('\n').toLowerCase())
     }
-    return true
-  }), [decks, formatFilter, nationFilter, search])
+    return m
+  }, [decks, byNumber])
+
+  const filteredRaw = useMemo(() => {
+    // Every space-separated term must appear somewhere (deck info or any card name).
+    const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    return decks.filter((d) => {
+      if (formatFilter !== 'all' && d.format !== formatFilter) return false
+      if (nationFilter.size > 0 && !nationFilter.has(d.nation)) return false
+      if (terms.length) {
+        const text = deckText.get(d) ?? ''
+        if (!terms.every((t) => text.includes(t))) return false
+      }
+      return true
+    })
+  }, [decks, formatFilter, nationFilter, search, deckText])
 
   // Sort inside the groups. Default keeps the order of the data.
   const filtered = useMemo(() => {
@@ -1154,7 +1172,7 @@ function TournamentList({ byNumber, navCollapsed, onAdd, onZoom }: {
             <button onClick={toggleAll} disabled={allKeys.length === 0} title={allCollapsed ? 'Expand all groups' : 'Collapse all groups'} className="text-sm px-2 py-1.5 rounded border border-slate-700 text-slate-300 hover:border-amber-400 disabled:opacity-40 whitespace-nowrap">
               {allCollapsed ? 'Expand all' : 'Collapse all'}
             </button>
-            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search decks…" className="bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-sm outline-none focus:border-amber-400 flex-1 min-w-0" />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search decks or cards…" className="bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-sm outline-none focus:border-amber-400 flex-1 min-w-0" />
             <div className="ml-auto flex items-center gap-2">
               {view === 'grid' && (
                 <div className="flex items-center gap-1 text-sm text-slate-400" title="Columns per row (auto = fill)">

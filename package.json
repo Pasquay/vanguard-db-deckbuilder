@@ -2,7 +2,7 @@
   "name": "vanguarddb",
   "productName": "VanguardDB",
   "private": true,
-  "version": "0.8.3",
+  "version": "0.8.4",
   "description": "Local Cardfight!! Vanguard card database, deck builder, and proxy printer. Browse cards across Vanguard's various eras with full text search, filters, and viewing options. Build decks with real-time legality validation. Print proxy sheets of your saved decks or any of the precon decks built in the app.",
   "license": "MIT",
   "type": "module",
