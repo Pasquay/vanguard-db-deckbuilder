@@ -153,7 +153,7 @@ const GridCard = memo(({ c, selected, onSelect, onZoom, onAdd, addState, showLab
       title={`${c.name} — ${c.card_number}`}
     >
       <div className="relative w-full aspect-[50/73] bg-black" onClick={() => { onSelect(c); if (zoomOn === 'single') onZoom(c, []) }}>
-        <CardImg src={thumbUrl(c)} alt={c.name} className="w-full h-full object-contain" />
+        <CardImg rarity={c.rarity} src={thumbUrl(c)} alt={c.name} className="w-full h-full object-contain" />
         <div className="absolute inset-0 bg-black/0 group-hover/tile:bg-black/50 transition-colors" />
         {showLabel && (
           <div className="absolute bottom-0 left-0 right-0 px-1 py-0.5 bg-black/60 text-white text-[10px] font-medium flex items-center gap-1 min-w-0">
@@ -182,7 +182,7 @@ const CompressedCard = memo(({ c, selected, onSelect, onZoom, onAdd, addState, z
       onDoubleClick={zoomOn === 'double' ? () => onZoom(c, []) : undefined}
       className={`flex items-center gap-3 px-2 py-1.5 rounded-lg border cursor-pointer ${selected ? 'border-amber-400 bg-slate-900' : 'border-slate-800/60 hover:border-slate-600 bg-slate-900/40'}`}
     >
-      <CardImg src={thumbUrl(c)} alt="" onClick={(e) => { e.stopPropagation(); onZoom(c, []) }} className="w-10 h-14 object-cover rounded cursor-zoom-in bg-slate-800" />
+      <CardImg rarity={c.rarity} src={thumbUrl(c)} alt="" onClick={(e) => { e.stopPropagation(); onZoom(c, []) }} className="w-10 h-14 object-cover rounded cursor-zoom-in bg-slate-800" />
       <div className="min-w-0 flex-1">
         <div className="text-sm font-medium text-slate-100 truncate">{c.name}</div>
         <div className="text-xs text-slate-500 truncate">{c.card_number} · {c.clan ?? c.nation} · {STAT(c)}</div>
@@ -472,7 +472,7 @@ export default function Searcher({ cards, meta, selected, onSelect, onZoom, onAd
               ))}
             </div>
           </div>
-          <CheckList title="Trigger" options={meta.trigger_types} active={f.trigger_types} onToggle={(v) => toggleIn('trigger_types', String(v))} />
+          <CheckList title="Trigger" options={['None', ...meta.trigger_types]} active={f.trigger_types} onToggle={(v) => toggleIn('trigger_types', String(v))} />
           <CheckDropdown title="Rarity" options={meta.rarities} active={f.rarities} onToggle={(v) => toggleIn('rarities', String(v))} onClear={() => set({ rarities: [] })} />
           {activeFilterCount > 0 && (
             <button onClick={() => setF({ ...EMPTY_FILTERS, query: f.query })} className="w-full h-8 px-2 mb-2 text-sm rounded border bg-amber-400 text-white border-amber-400 font-bold">
@@ -592,7 +592,7 @@ export default function Searcher({ cards, meta, selected, onSelect, onZoom, onAd
                       >
                         <div className="px-1.5 pt-1 text-xs font-semibold truncate text-slate-100">{c.name}</div>
                         <div className="px-1.5 text-[10px] text-slate-500 truncate">{c.card_number} · {STAT(c)}</div>
-                        <CardImg src={thumbUrl(c)} alt="" className="w-full h-24 object-cover object-top" />
+                        <CardImg rarity={c.rarity} src={thumbUrl(c)} alt="" className="w-full h-24 object-cover object-top" />
                         {onAdd && (
                           <button
                             onClick={(e) => { e.stopPropagation(); onAdd(c) }}

@@ -128,3 +128,72 @@ select:focus {
   outline: none;
   border-color: var(--color-amber-400);
 }
+
+/* ---- Holo overlay (CardImg) ---- */
+/* Each card gets one of 8 pre-rendered holo textures (public/holo/holo-N.webp: two prismatic bands,
+   streak noise and clustered specks, 3x the card width). The texture is moved with a GPU transform
+   (--pn, set per big image by JS) so it is cheap. Thumbnails keep it still; big images follow the mouse. */
+.holo-wrap { --pn: 42; --holo-img: url(/holo/holo-0.webp); }
+.holo-wrap[data-hv="1"] { --holo-img: url(/holo/holo-1.webp); }
+.holo-wrap[data-hv="2"] { --holo-img: url(/holo/holo-2.webp); }
+.holo-wrap[data-hv="3"] { --holo-img: url(/holo/holo-3.webp); }
+.holo-wrap[data-hv="4"] { --holo-img: url(/holo/holo-4.webp); }
+.holo-wrap[data-hv="5"] { --holo-img: url(/holo/holo-5.webp); }
+.holo-wrap[data-hv="6"] { --holo-img: url(/holo/holo-6.webp); }
+.holo-wrap[data-hv="7"] { --holo-img: url(/holo/holo-7.webp); }
+.holo-fx {
+  /* No z-index / opacity here: either would isolate the blend mode from the card art beneath. */
+  position: absolute; inset: 0; pointer-events: none;
+  border-radius: 5%; overflow: hidden;
+}
+.holo-fx::before {
+  content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 300%;
+  background: var(--holo-img) 0 0 / 100% 100% no-repeat;
+  mix-blend-mode: hard-light;
+  transform: translate3d(calc(var(--pn) * -0.6667%), 0, 0);
+  opacity: var(--o, 0); transition: opacity 0.2s ease;
+}
+.holo-wrap[data-hv="0"] { --holo-streak: url(/holo/streak-0.webp); --holo-speck: url(/holo/speck-0.webp); }
+.holo-wrap[data-hv="1"] { --holo-streak: url(/holo/streak-1.webp); --holo-speck: url(/holo/speck-1.webp); }
+.holo-wrap[data-hv="2"] { --holo-streak: url(/holo/streak-2.webp); --holo-speck: url(/holo/speck-2.webp); }
+.holo-wrap[data-hv="3"] { --holo-streak: url(/holo/streak-3.webp); --holo-speck: url(/holo/speck-3.webp); }
+.holo-wrap[data-hv="4"] { --holo-streak: url(/holo/streak-4.webp); --holo-speck: url(/holo/speck-4.webp); }
+.holo-wrap[data-hv="5"] { --holo-streak: url(/holo/streak-5.webp); --holo-speck: url(/holo/speck-5.webp); }
+.holo-wrap[data-hv="6"] { --holo-streak: url(/holo/streak-6.webp); --holo-speck: url(/holo/speck-6.webp); }
+.holo-wrap[data-hv="7"] { --holo-streak: url(/holo/streak-7.webp); --holo-speck: url(/holo/speck-7.webp); }
+
+/* Big images (zoom popup, preview panel): "light on foil". The streak and speck textures are fixed to the
+   card; only the light band slides across them, so it reads as a reflection, not a moving picture.
+   The blend mode lives on .holo-fx itself (with the static streak mask), the band is a plain gradient
+   moved by a GPU transform, and the specks are revealed by a small moving gradient mask. */
+.holo-wrap[data-follow] .holo-fx {
+  mix-blend-mode: hard-light;
+  opacity: var(--o, 0); transition: opacity 0.2s ease;
+  -webkit-mask-image: var(--holo-streak); mask-image: var(--holo-streak);
+  -webkit-mask-size: 100% 100%; mask-size: 100% 100%;
+}
+.holo-wrap[data-follow] .holo-fx::before {
+  background: linear-gradient(115deg,
+    rgba(128,128,128,0) 21%, rgba(255,120,200,.18) 26.5%, rgba(255,230,120,.55) 33%, rgba(120,255,200,.18) 39.5%, rgba(128,128,128,0) 45%,
+    rgba(128,128,128,0) 44%, rgba(120,190,255,.18) 49.5%, rgba(190,140,255,.55) 56%, rgba(255,120,200,.18) 62.5%, rgba(128,128,128,0) 68%);
+  mix-blend-mode: normal; opacity: 1; transition: none; will-change: transform;
+}
+.holo-wrap[data-follow] .holo-fx::after {
+  content: ''; position: absolute; inset: 0;
+  background: var(--holo-speck) 0 0 / 100% 100% no-repeat;
+  opacity: 0.9;
+  -webkit-mask-image: linear-gradient(115deg, transparent 22%, #000 34%, transparent 46%, transparent 46%, #000 57%, transparent 70%);
+  mask-image: linear-gradient(115deg, transparent 22%, #000 34%, transparent 46%, transparent 46%, #000 57%, transparent 70%);
+  -webkit-mask-size: 300% 100%; mask-size: 300% 100%;
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+  -webkit-mask-position: calc((var(--pn) + 1) * 1%) 0; mask-position: calc((var(--pn) + 1) * 1%) 0;
+}
+
+.holo-wrap[data-tier="foil"] { --tier: 0.6; }
+.holo-wrap[data-tier="holo"] { --tier: 1; }
+.holo-wrap[data-holo="subtle"]:hover { --o: var(--tier); }
+.holo-wrap[data-holo="always"] { --o: calc(0.75 * var(--tier)); }
+.holo-wrap[data-holo="always"]:hover { --o: var(--tier); }
+
+/* Never print or export the holo overlay. */
+@media print { .holo-fx { display: none !important; } }

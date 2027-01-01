@@ -120,6 +120,12 @@ const TABLE_TEXT_OPTS: Opt<number>[] = [
 
 const PAGE_SIZE_OPTS: Opt<number>[] = [25, 50, 100, 200].map((n) => ({ value: n, label: `${n} cards` }))
 
+const HOLO_OPTS: Opt<Settings['holo']>[] = [
+  { value: 'off', label: 'Off' },
+  { value: 'subtle', label: 'On hover' },
+  { value: 'always', label: 'Always on' },
+]
+
 const ZOOM_OPTS: Opt<CardDbSettings['zoomOn']>[] = [
   { value: 'single', label: 'Single click' },
   { value: 'double', label: 'Double click' },
@@ -437,6 +443,15 @@ const SETTINGS: SettingDef[] = [
     keywords: ['decks', 'precon', 'trial', 'starter', 'thumbnail', 'art', 'cards', 'image', 'product'],
     render: ({ settings, update }) => (
       <Segmented value={settings.decksDisplay} options={DISPLAY_OPTS} onChange={(v) => update({ decksDisplay: v })} />
+    ),
+  },
+  {
+    id: 'holo', category: 'display', group: 'global', fields: ['holo'],
+    title: 'Holo effect on rare cards',
+    desc: 'Adds a rainbow holo sheen over the images of foil-style rarities (RR, RRR, SP, SR, FR and so on). The card files are not changed. On hover shows a soft sheen that follows your mouse. Always on keeps a faint sheen on every holo card and brightens it on hover, which is the heaviest on big grids. The effect only covers the artwork, so card text stays readable. Promos get a lighter foil sheen. Turn it Off if the app feels slow.',
+    keywords: ['holo', 'holographic', 'foil', 'shine', 'shimmer', 'rarity', 'effect', 'rainbow', 'sparkle', 'overlay', 'animation', 'performance'],
+    render: ({ settings, update }) => (
+      <Segmented value={settings.holo} options={HOLO_OPTS} onChange={(v) => update({ holo: v })} />
     ),
   },
   {

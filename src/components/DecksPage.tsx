@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { CardRecord } from '../lib/types.ts'
 import { thumbUrl, fullUrl } from '../lib/types.ts'
-import CardImg from './CardImg.tsx'
+import CardImg, { HoloFrame } from './CardImg.tsx'
 import { IconCopy, IconPrinter, IconTrash, IconChevronDown, IconChevronRight } from './icons.tsx'
 import { deckCover, type SavedDeck } from './DeckBuilder.tsx'
 import type { IndexMeta } from '../lib/types.ts'
@@ -163,13 +163,15 @@ function pickStarter(main: Record<string, number>, byNumber: Map<string, CardRec
 }
 
 // ── Deck Modal ─────────────────────────────────────────────────────────────────
-function DeckModal({ deck: rawDeck, byNumber, onClose, onAddToDeck, onZoom, onStep, position, splitStarter = false, autoStarter = false }: {
+function DeckModal({ deck: rawDeck, byNumber, onClose, onAddToDeck, onOpenInBuilder, onZoom, onStep, position, splitStarter = false, autoStarter = false }: {
+  /** Given for decks that are already in My Decks: the footer button just opens the deck in the builder. */
+  onOpenInBuilder?: (id: string) => void
   onStep?: (dir: 1 | -1) => void
   position?: string
   onZoom?: (c: CardRecord, list: CardRecord[]) => void
   splitStarter?: boolean
   autoStarter?: boolean
-  deck: PreconRecord
+  deck: PreconRecord | SavedDeck
   byNumber: Map<string, CardRecord>
   onClose: () => void
   onAddToDeck: (d: SavedDeck, open: boolean) => void
@@ -234,6 +236,7 @@ function DeckModal({ deck: rawDeck, byNumber, onClose, onAddToDeck, onZoom, onSt
   const total = Object.values(deck.main).reduce((s, n) => s + n, 0)
   const gTotal = Object.values(deck.g_zone ?? {}).reduce((s, n) => s + n, 0)
   const isEmpty = total === 0
+  const headInfo = 'set' in deck ? `${deck.clan ?? ''}${deck.clan ? ' · ' : ''}${deck.set}` : `${deckMainClan(deck, byNumber)} · ${deck.formatId}`
   const zoomList = [...gEntries, ...starterEntries, ...entries]
     .map((x) => x.c)
     .filter((c, i, a) => a.findIndex((y) => y.card_number === c.card_number) === i)
@@ -266,7 +269,7 @@ function DeckModal({ deck: rawDeck, byNumber, onClose, onAddToDeck, onZoom, onSt
           <div className="min-w-0 flex-1">
             <div className="text-lg font-bold text-slate-100 truncate">{deck.name}</div>
             <div className="text-xs text-slate-500 mt-0.5 truncate">
-              {deck.clan ?? ''}{deck.clan ? ' · ' : ''}{deck.set} · {total > 0 ? `${total}/50 cards${gTotal > 0 ? ` + ${gTotal} G` : ''}` : 'deck list coming soon'}
+              {headInfo} · {total > 0 ? `${total}/50 cards${gTotal > 0 ? ` + ${gTotal} G` : ''}` : 'deck list coming soon'}
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -314,7 +317,7 @@ function DeckModal({ deck: rawDeck, byNumber, onClose, onAddToDeck, onZoom, onSt
             const cardTile = (c: CardRecord, k: number) => (
               <div key={`${c.card_number}#${k}`} onClick={() => openCard(c)} className="group/tile relative rounded overflow-hidden ring-1 ring-slate-800 hover:ring-amber-400/60 cursor-zoom-in">
                 <div className="w-full aspect-[50/73] bg-black">
-                  <CardImg src={thumbUrl(c)} alt={c.name} className="w-full h-full object-contain" />
+                  <CardImg rarity={c.rarity} src={thumbUrl(c)} alt={c.name} className="w-full h-full object-contain" />
                 </div>
                 <div className="absolute bottom-0 left-0 right-0 px-1 py-0.5 bg-black/60 text-white text-[10px] font-medium truncate">{c.name}</div>
               </div>
@@ -323,7 +326,7 @@ function DeckModal({ deck: rawDeck, byNumber, onClose, onAddToDeck, onZoom, onSt
             const stackedTile = (c: CardRecord, n: number) => (
               <div key={c.card_number} onClick={() => openCard(c)} className="group/tile relative rounded overflow-hidden ring-1 ring-slate-800 hover:ring-amber-400/60 cursor-zoom-in">
                 <div className="w-full aspect-[50/73] bg-black">
-                  <CardImg src={thumbUrl(c)} alt={c.name} className="w-full h-full object-contain" />
+                  <CardImg rarity={c.rarity} src={thumbUrl(c)} alt={c.name} className="w-full h-full object-contain" />
                 </div>
                 <div className="absolute bottom-0 left-0 right-0 px-1 py-0.5 bg-black/60 text-white text-[10px] font-medium flex items-center justify-between">
                   <span className="truncate mr-1">{c.name}</span>
@@ -410,16 +413,22 @@ function DeckModal({ deck: rawDeck, byNumber, onClose, onAddToDeck, onZoom, onSt
         {/* Lightbox */}
         {zoomed && (
           <div className="fixed inset-0 z-[60] bg-black/85 flex items-center justify-center p-6" onClick={() => setZoomed(null)}>
-            <img src={fullUrl(zoomed)} alt={zoomed.name} onClick={(e) => e.stopPropagation()} className="max-h-[90vh] max-w-[90vw] object-contain rounded-lg shadow-2xl" />
+            <HoloFrame rarity={zoomed.rarity} seed={zoomed.card_number} className="inline-block leading-none"><img src={fullUrl(zoomed)} alt={zoomed.name} onClick={(e) => e.stopPropagation()} className="max-h-[90vh] max-w-[90vw] object-contain rounded-lg shadow-2xl" /></HoloFrame>
             <div className="absolute bottom-4 text-sm text-slate-400">{zoomed.name} · {zoomed.card_number} — click anywhere to close</div>
           </div>
         )}
 
         {/* Footer */}
         <div className="px-5 py-3 border-t border-slate-800 flex justify-end">
-          <button onClick={handleAddToDeck} disabled={isEmpty} className="px-4 py-2 rounded-lg bg-amber-400 text-white font-semibold text-sm hover:bg-amber-500 disabled:opacity-40 disabled:cursor-not-allowed">
-            {added ? '✓ Added to My Decks' : dk.afterAdd === 'builder' ? '+ Add to My Decks & Open in Builder' : '+ Add to My Decks'}
-          </button>
+          {onOpenInBuilder ? (
+            <button onClick={() => { onOpenInBuilder(rawDeck.id); onClose() }} className="px-4 py-2 rounded-lg bg-amber-400 text-white font-semibold text-sm hover:bg-amber-500">
+              Open in Builder
+            </button>
+          ) : (
+            <button onClick={handleAddToDeck} disabled={isEmpty} className="px-4 py-2 rounded-lg bg-amber-400 text-white font-semibold text-sm hover:bg-amber-500 disabled:opacity-40 disabled:cursor-not-allowed">
+              {added ? '✓ Added to My Decks' : dk.afterAdd === 'builder' ? '+ Add to My Decks & Open in Builder' : '+ Add to My Decks'}
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -522,7 +531,7 @@ function PreconsList({ byNumber, navCollapsed, onAdd, onZoom }: {
       <div key={d.id} className="rounded-lg overflow-hidden border border-slate-800 hover:border-amber-400/60 bg-slate-950/50 flex flex-col">
         <div className="w-full aspect-[50/73] bg-black flex items-center justify-center overflow-hidden cursor-pointer" onClick={() => setModal(d)} title="View deck">
           {cover
-            ? <CardImg src={thumbUrl(cover)} alt={cover.name} className="w-full h-full object-contain" />
+            ? <CardImg rarity={cover.rarity} src={thumbUrl(cover)} alt={cover.name} className="w-full h-full object-contain" />
             : <div className="text-slate-600 text-3xl">⚔</div>
           }
         </div>
@@ -553,7 +562,7 @@ function PreconsList({ byNumber, navCollapsed, onAdd, onZoom }: {
             {feat.map((c) => (
               <span key={c.card_number} role="button" tabIndex={0} title={`${c.name} — click to zoom`} onClick={() => setPreviewZoom(c)} onKeyDown={(e) => { if (e.key === 'Enter') setPreviewZoom(c) }} className="cursor-zoom-in">
                 <span className="block rounded overflow-hidden border border-slate-800 hover:border-amber-300 bg-black">
-                  <CardImg src={thumbUrl(c)} alt={c.name} className="w-full aspect-[50/73] object-contain" />
+                  <CardImg rarity={c.rarity} src={thumbUrl(c)} alt={c.name} className="w-full aspect-[50/73] object-contain" />
                 </span>
                 <span className="block text-[11px] truncate text-slate-300 mt-0.5">{c.name}</span>
                 <span className="block text-[10px] truncate text-slate-500">{c.clan ?? ''}</span>
@@ -628,7 +637,7 @@ function PreconsList({ byNumber, navCollapsed, onAdd, onZoom }: {
 
       {previewZoom && (
         <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-6" onClick={() => setPreviewZoom(null)}>
-          <img src={thumbUrl(previewZoom)} alt={previewZoom.name} className="max-h-[90vh] max-w-[90vw] object-contain rounded-lg shadow-2xl" onClick={(e) => e.stopPropagation()} />
+          <HoloFrame rarity={previewZoom.rarity} seed={previewZoom.card_number} className="inline-block leading-none"><img src={thumbUrl(previewZoom)} alt={previewZoom.name} className="max-h-[90vh] max-w-[90vw] object-contain rounded-lg shadow-2xl" onClick={(e) => e.stopPropagation()} /></HoloFrame>
           <div className="absolute bottom-4 text-sm text-slate-400">{previewZoom.name} · {previewZoom.card_number} — click anywhere to close</div>
         </div>
       )}
@@ -637,7 +646,8 @@ function PreconsList({ byNumber, navCollapsed, onAdd, onZoom }: {
 }
 
 // ── Your Decks List ────────────────────────────────────────────────────────────
-function MyDecksList({ decks, byNumber, meta, onOpen, onProxy, onNew, onDuplicate, onDelete }: {
+function MyDecksList({ decks, byNumber, meta, onOpen, onProxy, onZoom, onNew, onDuplicate, onDelete }: {
+  onZoom?: (c: CardRecord, list: CardRecord[]) => void
   decks: SavedDeck[]
   byNumber: Map<string, CardRecord>
   meta: IndexMeta
@@ -658,6 +668,7 @@ function MyDecksList({ decks, byNumber, meta, onOpen, onProxy, onNew, onDuplicat
   const [sortBy, setSortBy] = useState<'name' | 'clan' | 'nation' | 'modified' | 'cards'>(init.sortBy)
   const [sortAsc, setSortAsc] = useState(init.sortAsc)
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
+  const [viewing, setViewing] = useState<SavedDeck | null>(null)
   useEffect(() => {
     saveLast('mine', { view, groupBy, sortBy, sortAsc, clans: [...clanFilter] })
   }, [view, groupBy, sortBy, sortAsc, clanFilter])
@@ -701,12 +712,19 @@ function MyDecksList({ decks, byNumber, meta, onOpen, onProxy, onNew, onDuplicat
   const toggleGroup = (k: string) => setCollapsedGroups((prev) => { const n = new Set(prev); if (n.has(k)) n.delete(k); else n.add(k); return n })
 
   const deckTotal = (d: SavedDeck) => Object.values(d.main).reduce((s, n) => s + n, 0)
+  const flatMine = groups.flatMap((g) => g.items)
+  const stepViewing = (dir: 1 | -1) => {
+    if (!viewing || flatMine.length < 2) return
+    const i = flatMine.findIndex((d) => d.id === viewing.id)
+    if (i < 0) return
+    setViewing(flatMine[(i + dir + flatMine.length) % flatMine.length])
+  }
 
   const row = (d: SavedDeck, i: number) => {
     const cover = deckCover(d, byNumber)
     return (
-      <div key={d.id} onDoubleClick={() => onOpen(d.id)} title="Double-click to open" className={`flex items-center gap-3 border-b border-slate-800/60 last:border-b-0 px-3 py-2 ${zebra(i)}`}>
-        <CardImg src={cover ? thumbUrl(cover) : ''} alt="" className="w-10 h-14 object-cover rounded bg-slate-800 shrink-0" />
+      <div key={d.id} onClick={(e) => { if (!(e.target as HTMLElement).closest('button')) setViewing(d) }} title="View deck" className={`flex items-center gap-3 border-b border-slate-800/60 last:border-b-0 px-3 py-2 cursor-pointer ${zebra(i)}`}>
+        <CardImg rarity={cover?.rarity} src={cover ? thumbUrl(cover) : ''} alt="" className="w-10 h-14 object-cover rounded bg-slate-800 shrink-0" />
         <div className="flex-1 min-w-0">
           <div className="text-[15px] font-semibold truncate">{d.name}</div>
           <div className="text-xs text-slate-500">{deckMainClan(d, byNumber)} · {d.formatId} · {d.region} {d.strictness} · {deckTotal(d)}/50 · as of {d.asOf}</div>
@@ -723,8 +741,8 @@ function MyDecksList({ decks, byNumber, meta, onOpen, onProxy, onNew, onDuplicat
     const cover = deckCover(d, byNumber)
     return (
       <div key={d.id} className="rounded-lg overflow-hidden border border-slate-800 hover:border-amber-400/60 bg-slate-950/50 flex flex-col">
-        <div className="w-full aspect-[50/73] bg-black flex items-center justify-center overflow-hidden cursor-pointer" onClick={() => onOpen(d.id)} title="Open deck">
-          <CardImg src={cover ? thumbUrl(cover) : ''} alt={d.name} className="w-full h-full object-contain" />
+        <div className="w-full aspect-[50/73] bg-black flex items-center justify-center overflow-hidden cursor-pointer" onClick={() => setViewing(d)} title="View deck">
+          <CardImg rarity={cover?.rarity} src={cover ? thumbUrl(cover) : ''} alt={d.name} className="w-full h-full object-contain" />
         </div>
         <div className="p-2">
           <div className="text-[15px] font-semibold truncate" title={d.name}>{d.name}</div>
@@ -794,6 +812,19 @@ function MyDecksList({ decks, byNumber, meta, onOpen, onProxy, onNew, onDuplicat
         )
       })}
       <div className="text-xs text-slate-600 mt-3">Tip: mark a deck's Vanguard with the VG button in the Deck Builder. ★ sets the starting Vanguard.</div>
+      {viewing && (
+        <DeckModal
+          deck={viewing}
+          byNumber={byNumber}
+          splitStarter
+          onZoom={onZoom}
+          onStep={stepViewing}
+          position={`${flatMine.findIndex((d) => d.id === viewing.id) + 1} / ${flatMine.length}`}
+          onClose={() => setViewing(null)}
+          onAddToDeck={() => {}}
+          onOpenInBuilder={onOpen}
+        />
+      )}
     </>
   )
 }
@@ -1032,7 +1063,7 @@ function TournamentList({ byNumber, navCollapsed, onAdd, onZoom }: {
     return (
       <div key={d.deck_code} className="rounded-lg overflow-hidden border border-slate-800 hover:border-amber-400/60 bg-slate-950/50 flex flex-col cursor-pointer" onClick={() => setModal(precon)}>
         <div className="w-full aspect-[50/73] bg-black flex items-center justify-center overflow-hidden">
-          <CardImg src={cover ? thumbUrl(cover) : ''} alt={d.title} className="w-full h-full object-contain" />
+          <CardImg rarity={cover?.rarity} src={cover ? thumbUrl(cover) : ''} alt={d.title} className="w-full h-full object-contain" />
         </div>
         <div className="p-2">
           <div className="text-[13px] font-semibold truncate" title={d.title}>{d.title}</div>
@@ -1060,7 +1091,7 @@ function TournamentList({ byNumber, navCollapsed, onAdd, onZoom }: {
             {feat.map((c) => (
               <span key={c.card_number} role="button" tabIndex={0} onClick={() => setPreviewZoom(c)} className="cursor-zoom-in">
                 <span className="block rounded overflow-hidden border border-slate-800 hover:border-amber-300 bg-black">
-                  <CardImg src={thumbUrl(c)} alt={c.name} className="w-full aspect-[50/73] object-contain" />
+                  <CardImg rarity={c.rarity} src={thumbUrl(c)} alt={c.name} className="w-full aspect-[50/73] object-contain" />
                 </span>
                 <span className="block text-[11px] truncate text-slate-300 mt-0.5">{c.name}</span>
               </span>
@@ -1210,7 +1241,7 @@ function TournamentList({ byNumber, navCollapsed, onAdd, onZoom }: {
           {modal && <DeckModal deck={modal} byNumber={byNumber} autoStarter onZoom={onZoom} onStep={stepModal} position={`${flatT.findIndex((d) => d.deck_code === modal.id) + 1} / ${flatT.length}`} onClose={() => setModal(null)} onAddToDeck={onAdd} />}
           {previewZoom && (
             <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-6" onClick={() => setPreviewZoom(null)}>
-              <img src={thumbUrl(previewZoom)} alt={previewZoom.name} className="max-h-[90vh] max-w-[90vw] object-contain rounded-lg shadow-2xl" onClick={(e) => e.stopPropagation()} />
+              <HoloFrame rarity={previewZoom.rarity} seed={previewZoom.card_number} className="inline-block leading-none"><img src={thumbUrl(previewZoom)} alt={previewZoom.name} className="max-h-[90vh] max-w-[90vw] object-contain rounded-lg shadow-2xl" onClick={(e) => e.stopPropagation()} /></HoloFrame>
               <div className="absolute bottom-4 text-sm text-slate-400">{previewZoom.name} · {previewZoom.card_number} — click anywhere to close</div>
             </div>
           )}
@@ -1271,6 +1302,7 @@ export default function DecksPage({ decks, byNumber, meta, navCollapsed, onOpen,
             meta={meta}
             onOpen={onOpen}
             onProxy={onProxy}
+            onZoom={onZoom}
             onNew={onNew}
             onDuplicate={onDuplicate}
             onDelete={onDelete}

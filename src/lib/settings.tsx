@@ -4,6 +4,9 @@ import type { GroupBy, SearchScope, SortKey, ViewMode } from './types.ts'
 
 export type ProductDisplay = 'cards' | 'art'
 
+/** Holo overlay on high-rarity card images. */
+export type HoloMode = 'off' | 'subtle' | 'always'
+
 /** Everything configurable on the Card DB page. */
 export interface CardDbSettings {
   // ----- Page defaults: start state -----
@@ -197,6 +200,8 @@ export interface Settings {
   searchScope: SearchScope
   /** Hide letter variants (-B, -W...), SGRs and SP cards from results. */
   hideAltPrints: boolean
+  /** Holo overlay: off, on hover, or always on. */
+  holo: HoloMode
   /** Per-page defaults. Add one block per page, e.g. decks, proxies, sets. */
   cardDb: CardDbSettings
   deckBuilder: DeckBuilderSettings
@@ -223,6 +228,7 @@ export const DEFAULT_SETTINGS: Settings = {
   hiddenEras: [],
   searchScope: 'all',
   hideAltPrints: false,
+  holo: 'always',
   cardDb: {
     rememberState: 'defaults', view: 'grid', gridCols: 6, stackCols: 6, group: 'none', sort: 'set', sortDir: 'default',
     filtersOpen: false, filterWidth: 232, setSectionOpen: true, setListOpen: 'collapsed',

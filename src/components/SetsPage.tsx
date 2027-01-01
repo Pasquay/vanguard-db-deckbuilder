@@ -6,7 +6,7 @@ import CardImg from './CardImg.tsx'
 import { useSettings } from '../lib/settings.tsx'
 import { IconChevronDown, IconChevronRight } from './icons.tsx'
 
-const KIND_ORDER = ['Booster', 'Extra Booster', 'Clan Booster', 'Character Booster', 'Fighters Collection', 'Deck', 'Premium', 'V Premium', 'Promo', 'Event Promo', 'Other']
+const KIND_ORDER = ['Booster', 'Extra Booster', 'Clan Booster', 'Character Booster', 'Title Booster', 'Technical Booster', 'Lyrical Booster', 'Fighters Collection', 'Start Deck', 'Trial Deck', 'Title Trial Deck', 'Other Decks', 'Stand Up Deckset', 'Stride Deckset', 'Master Deckset', 'Premium Deckset', 'Special Series', 'Premium', 'V Premium', 'Premium & V Premium', 'Promo', 'Event Promo', 'Other']
 
 type Section = 'sets' | 'meta' | 'stats'
 type Scope = 'overall' | string
@@ -233,11 +233,30 @@ function atLeastOne(t: number, d: number, n: number): number {
 }
 
 // ── Small building blocks ──────────────────────────────────────────────────────
-let CARD_BY_NAME = new Map<string, CardRecord>()
+let CARD_BY_NAME = new Map<string, CardRecord[]>()
+// Era order of the scope being viewed. Hover images use the newest printing up to this era.
+let CARD_ERA_LIMIT = Infinity
+
+/** Newest non-promo printing of a name released by the viewed era (falls back to the oldest printing). */
+function cardFor(name: string): CardRecord | undefined {
+  const list = CARD_BY_NAME.get(name)
+  if (!list) return undefined
+  const isPromo = (c: CardRecord) => c.set_kind === 'Promo' || c.set_kind === 'Event Promo'
+  let best: CardRecord | undefined
+  for (const c of list) {
+    if (c.era_order > CARD_ERA_LIMIT) continue
+    if (!best) { best = c; continue }
+    const pc = isPromo(c), pb = isPromo(best)
+    if (pc !== pb ? !pc : c.era_order > best.era_order) best = c
+  }
+  if (best) return best
+  // Nothing that early: show the oldest printing there is.
+  return list.reduce((a, c) => (c.era_order < a.era_order ? c : a), list[0])
+}
 let CARD_ZOOM: ((c: CardRecord) => void) | null = null
 
 function CardPeek({ name, x, y }: { name: string; x: number; y: number }) {
-  const card = CARD_BY_NAME.get(name)
+  const card = cardFor(name)
   if (!card) return null
   const W = 208
   const H = Math.round((W * 73) / 50)
@@ -245,7 +264,7 @@ function CardPeek({ name, x, y }: { name: string; x: number; y: number }) {
   const top = Math.min(Math.max(8, y - H / 2), window.innerHeight - H - 8)
   return (
     <span className="fixed z-50 pointer-events-none rounded-lg overflow-hidden border border-slate-600 shadow-2xl bg-black" style={{ left, top, width: W }}>
-      <CardImg src={thumbUrl(card)} alt={card.name} className="w-full aspect-[50/73] object-contain" />
+      <CardImg rarity={card.rarity} src={thumbUrl(card)} alt={card.name} className="w-full aspect-[50/73] object-contain" />
     </span>
   )
 }
@@ -253,7 +272,7 @@ function CardPeek({ name, x, y }: { name: string; x: number; y: number }) {
 // Hover a card name to see the card. Does nothing if the name has no card in the library.
 function CardPreview({ name, className, children }: { name: string; className?: string; children: ReactNode }) {
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null)
-  const card = CARD_BY_NAME.get(name)
+  const card = cardFor(name)
   if (!card) return <span className={className}>{children}</span>
   const W = 208
   const H = Math.round((W * 73) / 50)
@@ -275,7 +294,7 @@ function CardPreview({ name, className, children }: { name: string; className?: 
       {children}
       {pos && (
         <span className="fixed z-50 pointer-events-none rounded-lg overflow-hidden border border-slate-600 shadow-2xl bg-black" style={{ left, top, width: W }}>
-          <CardImg src={thumbUrl(card)} alt={card.name} className="w-full aspect-[50/73] object-contain" />
+          <CardImg rarity={card.rarity} src={thumbUrl(card)} alt={card.name} className="w-full aspect-[50/73] object-contain" />
         </span>
       )}
     </span>
@@ -423,7 +442,7 @@ function ArchetypeShare({ impact, scope }: { impact: ImpactFile | null; scope: S
         center={`${listed} decks`}
         onPeek={(i, e) => setPeek(i == null || !e ? null : { name: rows[i].label, x: e.clientX, y: e.clientY })}
         onPick={(i) => {
-          const c = CARD_BY_NAME.get(rows[i].label)
+          const c = cardFor(rows[i].label)
           if (c && CARD_ZOOM) {
             setPeek(null)
             CARD_ZOOM(c)
@@ -1408,7 +1427,7 @@ function SetCard({ set: s, era, byNumber, goSet, onZoom }: {
             onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); onZoom(c) } }}
             className="block w-full rounded overflow-hidden border border-slate-800 hover:border-amber-300 bg-black cursor-zoom-in"
           >
-            <CardImg src={thumbUrl(c)} alt={c.name} className="w-full aspect-[50/73] object-contain" />
+            <CardImg rarity={c.rarity} src={thumbUrl(c)} alt={c.name} className="w-full aspect-[50/73] object-contain" />
           </span>
         ))}
       </div>
@@ -1442,7 +1461,7 @@ function SetRow({ set: s, era, byNumber, goSet, onZoom, navCollapsed }: {
               className="cursor-zoom-in"
             >
               <span className="block rounded overflow-hidden border border-slate-800 hover:border-amber-300 bg-black">
-                <CardImg src={thumbUrl(c)} alt={c.name} className="w-full aspect-[50/73] object-contain" />
+                <CardImg rarity={c.rarity} src={thumbUrl(c)} alt={c.name} className="w-full aspect-[50/73] object-contain" />
               </span>
               <span className="block text-[11px] truncate text-slate-300 mt-0.5">{c.name}</span>
               <span className="block text-[10px] truncate text-slate-500">{c.clan ?? ''}</span>
@@ -1532,11 +1551,27 @@ export default function SetsPage({ meta, byNumber, goSet, onZoom, navCollapsed }
   const [openKinds, setOpenKinds] = useState<Set<string>>(new Set(st.erasOpen === 'open' ? meta.eras.flatMap((e) => e.sets.map((s) => `${e.name}::${s.kind}`)) : []))
 
   useMemo(() => {
-    const m = new Map<string, CardRecord>()
-    for (const c of byNumber.values()) if (!m.has(c.name)) m.set(c.name, c)
+    const m = new Map<string, CardRecord[]>()
+    for (const c of byNumber.values()) {
+      const l = m.get(c.name)
+      if (l) l.push(c)
+      else m.set(c.name, [c])
+    }
     CARD_BY_NAME = m
     CARD_ZOOM = onZoom
   }, [byNumber, onZoom])
+
+  {
+    const activeScope = section === 'meta' ? metaScope : section === 'stats' ? statsScope : setsScope
+    // Era scopes use that era. "By newest set" scopes (set:BT07) use the set's own era.
+    let limit = Infinity
+    if (activeScope !== 'overall') {
+      const eraHit = meta.eras.find((e) => e.name === activeScope)
+        ?? (activeScope.startsWith('set:') ? meta.eras.find((e) => e.sets.some((s) => s.code === activeScope.slice(4))) : undefined)
+      if (eraHit) limit = eraHit.order
+    }
+    CARD_ERA_LIMIT = limit
+  }
 
   const [impact, setImpact] = useState<ImpactFile | null>(null)
   useEffect(() => {

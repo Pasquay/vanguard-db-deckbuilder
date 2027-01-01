@@ -13,6 +13,8 @@ export interface FormatDef {
   starterMustBeGrade0: boolean
   /** Max cards in the G zone. Missing or 0 means G units aren't allowed. */
   gZoneMax?: number
+  /** G zone is only allowed when the deck includes a Stride crest card. */
+  strideNeedsCrest?: boolean
   /** Clan lock enforced from this set code onward (JP-set parity). Null = never. */
   clanLockFromSet: string | null
 }
@@ -66,6 +68,39 @@ FORMATS.push(
   { id: 'g-ultimate-stride', label: 'Ultimate Stride', ...G_BASE },
 )
 
+const V_BASE: Omit<FormatDef, 'id' | 'label'> = {
+  mainSize: 50,
+  maxCopies: 4,
+  triggersExact: 16,
+  maxHeal: 4,
+  starterMustBeGrade0: true,
+  clanLockFromSet: 'BT11',
+  gZoneMax: 0,
+}
+// D-era formats: no clan lock check. Stride (G zone) needs a Stride crest card.
+const D_BASE: Omit<FormatDef, 'id' | 'label'> = {
+  ...V_BASE,
+  clanLockFromSet: null,
+  gZoneMax: 0,
+}
+const D_STRIDE: Omit<FormatDef, 'id' | 'label'> = { ...D_BASE, gZoneMax: 8, strideNeedsCrest: true }
+FORMATS.push(
+  { id: 'v-gift-1', label: 'V Gift I', ...V_BASE },
+  { id: 'v-gift-2', label: 'V Gift II', ...V_BASE },
+  { id: 'v-order', label: 'V Order', ...V_BASE },
+  { id: 'overdress', label: 'OverDress', ...D_BASE },
+  { id: 'will-dress', label: 'Will+Dress', ...D_STRIDE },
+  { id: 'will-dress-2', label: 'Will+Dress II', ...D_STRIDE },
+  { id: 'divinez-1', label: 'Divinez I', ...D_STRIDE },
+  { id: 'divinez-2', label: 'Divinez II', ...D_STRIDE },
+  { id: 'divinez-3', label: 'Divinez III', ...D_STRIDE },
+)
+
+/** Stride crest: the ride-deck card that says "You can perform [Stride]". Not part of the 50. */
+export function isStrideCrest(c: CardRecord | undefined): boolean {
+  return !!c && c.grade === null && /you can perform \[stride\]/i.test(c.skill_text ?? '')
+}
+
 export interface Restriction {
   /** match by lowercase card name (robust across reprints/rarities) */
   name: string
@@ -114,19 +149,37 @@ export interface BanPreset {
 // Era-end presets per region. Dates come from the restriction timeline
 // (EN minimal list + JP overlay); Custom lets users pick their own date.
 export const BAN_PRESETS: BanPreset[] = [
+  // EN, oldest to newest
   { id: 'en-prelb', region: 'EN', label: 'Pre-LB · Sep 2012', date: '2012-09-01' },
-  { id: 'en-lb', region: 'EN', label: 'Limit Break · Feb 2014', date: '2014-02-01' },
   { id: 'en-br', region: 'EN', label: 'Break Ride · Jun 2013', date: '2013-06-07' },
+  { id: 'en-lb', region: 'EN', label: 'Limit Break · Feb 2014', date: '2014-02-01' },
   { id: 'en-gstart', region: 'EN', label: 'G start · Mar 2015', date: '2015-03-01' },
   { id: 'en-g-early', region: 'EN', label: 'Early G', date: '2015-12-01' },
   { id: 'en-g-guardian', region: 'EN', label: 'G Guardian', date: '2016-08-01' },
   { id: 'en-g-next', region: 'EN', label: 'G Next', date: '2017-07-01' },
   { id: 'en-g-ultimate-stride', region: 'EN', label: 'Ultimate Stride', date: '2018-06-01' },
-  { id: 'en-latest', region: 'EN', label: 'Latest · Jun 2018', date: '2018-06-01' },
+  { id: 'en-v-gift-1', region: 'EN', label: 'V Gift I · Aug 2019', date: '2019-08-08' },
+  { id: 'en-v-gift-2', region: 'EN', label: 'V Gift II · Jun 2020', date: '2020-06-25' },
+  { id: 'en-v-order', region: 'EN', label: 'V Order · May 2021', date: '2021-05-13' },
+  { id: 'en-overdress', region: 'EN', label: 'OverDress · Oct 2022', date: '2022-10-06' },
+  { id: 'en-will-dress', region: 'EN', label: 'Will+Dress · Jun 2023', date: '2023-06-08' },
+  { id: 'en-will-dress-2', region: 'EN', label: 'Will+Dress II · Apr 2024', date: '2024-04-18' },
+  { id: 'en-divinez-1', region: 'EN', label: 'Divinez I · Feb 2025', date: '2025-02-27' },
+  { id: 'en-divinez-2', region: 'EN', label: 'Divinez II · Feb 2026', date: '2026-02-26' },
+  { id: 'en-latest', region: 'EN', label: 'Latest · Jan 2027', date: '2027-01-01' },
+  // JP, oldest to newest
   { id: 'jp-early', region: 'JP', label: 'Early · Feb 2012', date: '2012-02-20' },
   { id: 'jp-clanlock', region: 'JP', label: 'Clan lock · May 2013', date: '2013-05-11' },
   { id: 'jp-gstart', region: 'JP', label: 'G start · Mar 2015', date: '2015-03-01' },
-  { id: 'jp-latest', region: 'JP', label: 'Latest · Jun 2018', date: '2018-06-01' },
+  { id: 'jp-v-gift-1', region: 'JP', label: 'V Gift I · Jun 2019', date: '2019-06-13' },
+  { id: 'jp-v-gift-2', region: 'JP', label: 'V Gift II · Mar 2020', date: '2020-03-26' },
+  { id: 'jp-v-order', region: 'JP', label: 'V Order · Mar 2021', date: '2021-03-24' },
+  { id: 'jp-overdress', region: 'JP', label: 'OverDress · Jul 2022', date: '2022-07-21' },
+  { id: 'jp-will-dress', region: 'JP', label: 'Will+Dress · Apr 2023', date: '2023-04-06' },
+  { id: 'jp-will-dress-2', region: 'JP', label: 'Will+Dress II · Jan 2024', date: '2024-01-18' },
+  { id: 'jp-divinez-1', region: 'JP', label: 'Divinez I · Dec 2024', date: '2024-12-05' },
+  { id: 'jp-divinez-2', region: 'JP', label: 'Divinez II · Dec 2025', date: '2025-12-25' },
+  { id: 'jp-latest', region: 'JP', label: 'Latest · Jan 2027', date: '2027-01-01' },
 ]
 
 export function presetDate(region: Region, presetId: string | undefined, customDate: string): { date: string; label: string } {
@@ -174,7 +227,8 @@ export function validateDeck(
   const info = (text: string) => issues.push({ level: 'warn', text })
 
   const entries = Object.entries(main)
-  const total = entries.reduce((s, [, n]) => s + n, 0)
+  const crestCount = entries.reduce((s, [num, n]) => s + (isStrideCrest(byNumber.get(num)) ? n : 0), 0)
+  const total = entries.reduce((s, [, n]) => s + n, 0) - crestCount
   if (total !== format.mainSize) {
     err(`Main deck is ${total}/${format.mainSize} cards (starter counts toward the 50).`)
   }
@@ -185,6 +239,7 @@ export function validateDeck(
   const gTotal = gEntries.reduce((s, [, n]) => s + n, 0)
   if (gMax === 0 && gTotal > 0) err(`G units aren't legal in ${format.label} (${gTotal} in the G zone).`)
   else if (gTotal > gMax) err(`G zone is ${gTotal}/${gMax} cards (max ${gMax}).`)
+  if (format.strideNeedsCrest && gTotal > 0 && crestCount === 0) err('G units need a Stride crest card (the ride deck card that says "You can perform [Stride]").')
   for (const [num] of entries) {
     const c = byNumber.get(num)
     if (c?.card_type === 'G Unit') err(`"${c.name}" is a G unit and cannot be in the main deck.`)

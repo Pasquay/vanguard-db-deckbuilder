@@ -3,7 +3,7 @@ import type { CardRecord, GroupBy, SortDir, SortKey } from '../lib/types.ts'
 import { EMPTY_FILTERS, cardMatches, compareCards, defaultSortDir, fullUrl, groupKey, hideReprints, sortCards, thumbUrl } from '../lib/types.ts'
 import CardImg from './CardImg.tsx'
 import { IconChevronDown, IconChevronRight, IconSliders, IconX } from './icons.tsx'
-import { BAN_PRESETS, FORMATS, presetDate, validateDeck, type Region, type Strictness } from '../lib/rules.ts'
+import { BAN_PRESETS, FORMATS, isStrideCrest, presetDate, validateDeck, type Region, type Strictness } from '../lib/rules.ts'
 import { deckNameValues, fillName, resolveTypedName, todayISO } from '../lib/deckName.ts'
 import { useSettings } from '../lib/settings.tsx'
 
@@ -105,7 +105,7 @@ export default function DeckBuilder({ cards, deck, onChange, onZoom }: Props) {
       types: u((c) => c.card_type),
       trigs: u((c) => c.trigger_type),
       sets: u((c) => c.set_code),
-      eras: u((c) => c.era),
+      eras: [...new Map(cards.filter((c) => c.era).map((c) => [c.era, c.era_order] as [string, number])).entries()].sort((a, b) => a[1] - b[1]).map((e) => e[0]),
       rarities: u((c) => c.rarity),
     }
   }, [cards])
@@ -123,7 +123,7 @@ export default function DeckBuilder({ cards, deck, onChange, onZoom }: Props) {
     if (poolF.nation) r = r.filter((c) => c.nation === poolF.nation)
     if (poolF.grade !== '') r = r.filter((c) => c.grade === +poolF.grade)
     if (poolF.ct) r = r.filter((c) => c.card_type === poolF.ct)
-    if (poolF.trig) r = r.filter((c) => c.trigger_type === poolF.trig)
+    if (poolF.trig) r = r.filter((c) => (poolF.trig === '__none' ? !c.trigger_type : c.trigger_type === poolF.trig))
     if (poolF.set) r = r.filter((c) => c.set_code === poolF.set)
     if (poolF.era) r = r.filter((c) => c.era === poolF.era)
     if (poolF.rarity) r = r.filter((c) => c.rarity === poolF.rarity)
@@ -200,7 +200,7 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
   const errors = issues.filter((i) => i.level === 'error')
   const warns = issues.filter((i) => i.level === 'warn')
 
-  const total = Object.values(deck.main).reduce((s, n) => s + n, 0)
+  const total = Object.entries(deck.main).reduce((s, [num, n]) => s + (isStrideCrest(byNumber.get(num)) ? 0 : n), 0)
   const gMax = format.gZoneMax ?? 0
   const gTotal = Object.values(deck.g_zone ?? {}).reduce((s, n) => s + n, 0)
   const gradeCounts = useMemo(() => {
@@ -651,6 +651,7 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
               </select>
               <select value={poolF.trig} onChange={(e) => setPoolF((p) => ({ ...p, trig: e.target.value }))} className="bg-slate-900 border border-slate-700 rounded px-1.5 py-1">
                 <option value="">Trigger: all</option>
+                <option value="__none">None</option>
                 {poolOpts.trigs.map((c) => <option key={c} value={c}>{c}</option>)}
               </select>
               <select value={poolF.set} onChange={(e) => setPoolF((p) => ({ ...p, set: e.target.value }))} className="bg-slate-900 border border-slate-700 rounded px-1.5 py-1">
@@ -690,7 +691,7 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
                   return (
                     <div key={c.card_number} className={`flex items-center gap-2 p-1 rounded hover:bg-slate-900 ${inDeck > 0 ? 'ring-1 ring-inset ring-amber-400/50' : ''}`} onMouseEnter={() => setHovered(c)} onMouseLeave={() => setHovered(null)}>
                       <div className={`relative shrink-0 ${isMaxed && blockAtLimit ? 'opacity-40 brightness-75' : ''}`}>
-                        <CardImg src={thumbUrl(c)} alt="" onClick={() => onZoom(c, visiblePool)} className="w-9 h-12 object-cover rounded cursor-zoom-in bg-slate-800" />
+                        <CardImg rarity={c.rarity} src={thumbUrl(c)} alt="" onClick={() => onZoom(c, visiblePool)} className="w-9 h-12 object-cover rounded cursor-zoom-in bg-slate-800" />
                       </div>
                       <div className="min-w-0 flex-1 cursor-pointer" onClick={() => onZoom(c, visiblePool)} title={c.skill_text.slice(0, 200)}>
                         <div className="text-sm font-medium truncate">{c.name}</div>
@@ -710,7 +711,7 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
                   return (
                     <div key={c.card_number} className={`cursor-pointer rounded overflow-hidden border flex flex-col ${inDeck > 0 ? 'border-amber-400/70 ring-1 ring-amber-400/40' : 'border-slate-800 hover:border-amber-400'}`} onMouseEnter={() => setHovered(c)} onMouseLeave={() => setHovered(null)} onClick={() => onZoom(c, visiblePool)} title={`${c.name} — click to zoom`}>
                       <div className="relative w-full aspect-[50/73] bg-black flex items-center justify-center overflow-hidden">
-                        <CardImg src={thumbUrl(c)} alt={c.name} className={`w-full h-full object-contain ${isMaxed ? 'opacity-40 brightness-75' : ''}`} />
+                        <CardImg rarity={c.rarity} src={thumbUrl(c)} alt={c.name} className={`w-full h-full object-contain ${isMaxed ? 'opacity-40 brightness-75' : ''}`} />
                         {inDeck > 0 && (
                           <div title={over ? `Over the ${copyLimit}-copy limit` : undefined} className={`absolute top-1 right-1 px-1.5 py-0.5 rounded border text-[10px] font-black leading-none ${over ? 'bg-red-950 border-red-500 text-red-300' : 'bg-slate-800 border-slate-700 text-slate-300'}`}>×{inDeck}</div>
                         )}
@@ -785,7 +786,7 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
           </div>
           {starter ? (
             <div className={`flex items-center gap-2 p-1.5 rounded bg-amber-400/10 border border-amber-400/40 mb-2`} onMouseEnter={() => setHovered(starter)} onMouseLeave={() => setHovered(null)}>
-              <CardImg src={thumbUrl(starter)} alt="" onClick={() => onZoom(starter)} className="w-9 h-12 object-cover rounded cursor-zoom-in" />
+              <CardImg rarity={starter.rarity} src={thumbUrl(starter)} alt="" onClick={() => onZoom(starter)} className="w-9 h-12 object-cover rounded cursor-zoom-in" />
               <div className="flex-1 min-w-0">
                 <div className="text-sm font-semibold truncate">★ {starter.name} <span className="font-normal text-slate-400">(starter)</span></div>
                 <div className="text-xs text-slate-400">{starter.card_number}</div>
@@ -820,7 +821,7 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
                     <div className="space-y-1">
                       {(gShut ? [] : items).map(({ c, n }) => (
                         <div key={c.card_number} onMouseEnter={() => setHovered(c)} onMouseLeave={() => setHovered(null)} className={`flex items-center gap-2 p-1 rounded border border-transparent hover:bg-slate-900 ${rowHL(c)}`}>
-                          <CardImg src={thumbUrl(c)} alt="" onClick={() => onZoom(c, deckCards)} className="w-9 h-12 object-cover rounded cursor-zoom-in bg-slate-800 shrink-0" />
+                          <CardImg rarity={c.rarity} src={thumbUrl(c)} alt="" onClick={() => onZoom(c, deckCards)} className="w-9 h-12 object-cover rounded cursor-zoom-in bg-slate-800 shrink-0" />
                           <div className="min-w-0 flex-1">
                             <div className="text-sm font-medium truncate">
                               {c.name}
@@ -840,7 +841,7 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
                       {(gShut ? [] : items).flatMap(({ c, n }) => Array.from({ length: n }, (_, k) => ({ c, k }))).map(({ c, k }) => (
                         <div key={`${c.card_number}#${k}`} onMouseEnter={() => setHovered(c)} onMouseLeave={() => setHovered(null)} className={`group/tile relative rounded overflow-hidden cursor-pointer ${deck.cover === c.card_number ? 'ring-2 ring-amber-400' : deck.starter === c.card_number ? 'ring-2 ring-sky-400' : 'ring-1 ring-slate-800 hover:ring-amber-400/60'}`}>
                           <div className="relative w-full aspect-[50/73] bg-black" onClick={() => onZoom(c, deckCards)}>
-                            <CardImg src={thumbUrl(c)} alt={c.name} className="w-full h-full object-contain" />
+                            <CardImg rarity={c.rarity} src={thumbUrl(c)} alt={c.name} className="w-full h-full object-contain" />
                             {/* Hover overlay */}
                             <div className="absolute inset-0 bg-black/0 group-hover/tile:bg-black/50 transition-colors" />
                             {dbs.poolNames && (
@@ -882,7 +883,7 @@ const visiblePool = useMemo(() => searchResults.slice(0, poolVisible), [searchRe
           {preview ? (
             <div className="mb-2 shrink-0">
               <div className="rounded-xl overflow-hidden border border-slate-800 bg-black">
-                <CardImg src={settings.zoomQuality === 'original' ? thumbUrl(preview) : fullUrl(preview)} alt={preview.name} loading="eager" onClick={() => onZoom(preview)} className="w-full cursor-zoom-in" />
+                <CardImg follow rarity={preview.rarity} src={settings.zoomQuality === 'original' ? thumbUrl(preview) : fullUrl(preview)} alt={preview.name} loading="eager" onClick={() => onZoom(preview)} className="w-full cursor-zoom-in" />
               </div>
               <div className="text-sm font-semibold mt-1.5 px-1 truncate">{preview.name}</div>
               <div className="text-xs text-slate-500 px-1">{hovered ? 'hovering' : starter ? 'starter' : 'first card'} · {preview.card_number}</div>

@@ -14,6 +14,7 @@ import { renderSkill } from './lib/skill.tsx'
 import { desktop } from './lib/desktop.ts'
 import { deckFileName } from './lib/decks.ts'
 import { useSettings } from './lib/settings.tsx'
+import { HoloFrame } from './components/CardImg.tsx'
 import { BAN_PRESETS, FORMATS, latestPreset } from './lib/rules.ts'
 import { DEFAULT_NAME_TEMPLATE, fillCreationCodes, fillName, isDynamicTemplate, nextDeckNumber, todayISO } from './lib/deckName.ts'
 
@@ -497,13 +498,15 @@ export default function App() {
             )}
 
             <div className={`shrink-0 ${lbWide ? 'w-[34rem]' : 'w-96'} bg-black flex items-center justify-center p-4 rounded-l-2xl`}>
-              <img
-                src={settings.zoomQuality === 'original' ? thumbUrl(lightbox.card) : fullUrl(lightbox.card)}
-                alt={lightbox.card.name}
-                onLoad={(e) => setLbWide(e.currentTarget.naturalWidth > e.currentTarget.naturalHeight)}
-                loading="eager"
-                className="w-full object-contain rounded-2xl"
-              />
+              <HoloFrame rarity={lightbox.card.rarity} seed={lightbox.card.card_number} className="w-full">
+                <img
+                  src={settings.zoomQuality === 'original' ? thumbUrl(lightbox.card) : fullUrl(lightbox.card)}
+                  alt={lightbox.card.name}
+                  onLoad={(e) => setLbWide(e.currentTarget.naturalWidth > e.currentTarget.naturalHeight)}
+                  loading="eager"
+                  className="w-full object-contain rounded-2xl"
+                />
+              </HoloFrame>
             </div>
 
             <div className="flex-1 overflow-y-auto thin-scroll p-5 min-h-0">

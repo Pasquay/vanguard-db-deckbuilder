@@ -1,4 +1,4 @@
-export const KIND_ORDER = ['Booster', 'Extra Booster', 'Clan Booster', 'Character Booster', 'Fighters Collection', 'Deck', 'Premium', 'V Premium', 'Promo', 'Event Promo', 'Other']
+export const KIND_ORDER = ['Booster', 'Extra Booster', 'Clan Booster', 'Character Booster', 'Title Booster', 'Technical Booster', 'Lyrical Booster', 'Fighters Collection', 'Start Deck', 'Trial Deck', 'Title Trial Deck', 'Other Decks', 'Stand Up Deckset', 'Stride Deckset', 'Master Deckset', 'Premium Deckset', 'Special Series', 'Premium', 'V Premium', 'Premium & V Premium', 'Promo', 'Event Promo', 'Other']
 
 export interface CardRecord {
   schema_version: string
@@ -233,7 +233,7 @@ export function cardMatches(c: CardRecord, f: Filters, scope: SearchScope = 'all
   if (f.nations.length && !(c.nation && f.nations.includes(c.nation))) return false
   if (f.grades.length && !(c.grade !== null && f.grades.includes(c.grade))) return false
   if (f.card_types.length && !(c.card_type && f.card_types.includes(c.card_type))) return false
-  if (f.trigger_types.length && !(c.trigger_type && f.trigger_types.includes(c.trigger_type))) return false
+  if (f.trigger_types.length && !(c.trigger_type ? f.trigger_types.includes(c.trigger_type) : f.trigger_types.includes('None'))) return false
   if (f.rarities.length && !(c.rarity && f.rarities.includes(c.rarity))) return false
   const q = f.query.trim().toLowerCase()
   if (q) {
