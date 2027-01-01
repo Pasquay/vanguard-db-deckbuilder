@@ -2,7 +2,7 @@
   "name": "vanguarddb",
   "productName": "VanguardDB",
   "private": true,
-  "version": "0.8.0",
+  "version": "0.8.2",
   "description": "Local Cardfight!! Vanguard card database, deck builder, and proxy printer. Browse cards across Vanguard's various eras with full text search, filters, and viewing options. Build decks with real-time legality validation. Print proxy sheets of your saved decks or any of the precon decks built in the app.",
   "license": "MIT",
   "type": "module",
@@ -16,7 +16,7 @@
     "electron:start": "electron .",
     "dist:dir": "npm run index && npm run build && electron-builder --dir",
     "dist:exe": "npm run index && npm run build && electron-builder --win nsis --publish never",
-    "dist:publish": "npm run index && npm run build && electron-builder --win nsis --publish always"
+    "dist:publish": "npm run index && npm run build && electron-builder --win nsis --publish never && node tools/publish-release.mjs"
   },
   "build": {
     "appId": "com.vanguarddb.app",
@@ -47,7 +47,8 @@
       ]
     },
     "nsis": {
-      "oneClick": true,
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
       "perMachine": false,
       "artifactName": "VanguardDB-Setup-${version}.exe"
     },
