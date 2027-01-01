@@ -2,10 +2,13 @@
 // then opens it in a desktop window. No dev servers, no terminals needed.
 import { app, BrowserWindow, dialog, ipcMain, utilityProcess } from 'electron'
 import { deleteDeck, listDecks, saveDeck } from './deckfiles.mjs'
+import electronUpdater from 'electron-updater'
 import express from 'express'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+const { autoUpdater } = electronUpdater
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const isPackaged = app.isPackaged
@@ -211,6 +214,7 @@ async function createWindow() {
     webPreferences: {
       preload: path.join(here, 'preload.mjs'),
       contextIsolation: true,
+      sandbox: false, // required so the ES-module preload (preload.mjs) can load
     },
   })
   mainWindow.maximize()
@@ -218,10 +222,58 @@ async function createWindow() {
   mainWindow.on('closed', () => { mainWindow = null })
 }
 
+// ---------- Auto-update (GitHub Releases, installed build only) ----------
+let updateState = { status: 'idle', current: app.getVersion(), version: null, percent: 0, error: null }
+function setUpdate(patch) {
+  updateState = { ...updateState, ...patch }
+  mainWindow?.webContents.send('vg:updateState', updateState)
+}
+function setupUpdater() {
+  // Dev runs and the old portable exe can't self-update.
+  if (!isPackaged || process.env.PORTABLE_EXECUTABLE_DIR) {
+    setUpdate({ status: 'unsupported' })
+    return
+  }
+  autoUpdater.autoDownload = true
+  autoUpdater.autoInstallOnAppQuit = true
+  autoUpdater.on('checking-for-update', () => setUpdate({ status: 'checking', error: null }))
+  autoUpdater.on('update-not-available', () => setUpdate({ status: 'latest' }))
+  autoUpdater.on('update-available', (i) => setUpdate({ status: 'downloading', version: i.version, percent: 0 }))
+  autoUpdater.on('download-progress', (p) => setUpdate({ status: 'downloading', percent: Math.round(p.percent) }))
+  autoUpdater.on('error', (e) => setUpdate({ status: 'error', error: String(e?.message ?? e) }))
+  autoUpdater.on('update-downloaded', async (i) => {
+    setUpdate({ status: 'ready', version: i.version, percent: 100 })
+    const r = await dialog.showMessageBox(mainWindow ?? undefined, {
+      type: 'info',
+      title: 'Vanguard DB',
+      message: `Version ${i.version} is ready to install.`,
+      detail: 'Restart now to update, or it will install the next time you close the app.',
+      buttons: ['Restart now', 'Later'],
+      defaultId: 0,
+      cancelId: 1,
+    })
+    if (r.response === 0) autoUpdater.quitAndInstall()
+  })
+  // Quiet check a few seconds after launch so startup stays fast.
+  setTimeout(() => { checkForUpdates() }, 5000)
+}
+async function checkForUpdates() {
+  if (updateState.status === 'unsupported' || updateState.status === 'checking' || updateState.status === 'downloading') return updateState
+  try {
+    await autoUpdater.checkForUpdates()
+  } catch (e) {
+    setUpdate({ status: 'error', error: String(e?.message ?? e) })
+  }
+  return updateState
+}
+
 ipcMain.handle('vg:getState', () => ({ cardDbDir }))
 ipcMain.handle('vg:exportPdf', async (e, { title }) => doExportPdf(title, e.sender))
 ipcMain.handle('vg:pickFolder', async () => doPickFolder())
 ipcMain.handle('vg:rescan', async () => doRescan())
+ipcMain.handle('vg:updateState', () => updateState)
+ipcMain.handle('vg:checkUpdate', () => checkForUpdates())
+ipcMain.handle('vg:installUpdate', () => { if (updateState.status === 'ready') autoUpdater.quitAndInstall() })
 
-app.whenReady().then(createWindow)
+app.whenReady().then(() => { createWindow(); setupUpdater() })
 app.on('window-all-closed', () => app.quit())

@@ -9,6 +9,7 @@ import PresetEditor from './PresetEditor.tsx'
 import { BAN_PRESETS, FORMATS, latestPreset } from '../lib/rules.ts'
 import { DEFAULT_NAME_TEMPLATE, NAME_CODES, SAMPLE_VALUES, fillCreationCodes, fillName, todayISO } from '../lib/deckName.ts'
 import { desktop } from '../lib/desktop.ts'
+import type { UpdateState } from '../lib/desktop.ts'
 import { IconGrid, IconLayers, IconLibrary, IconSliders, IconX } from './icons.tsx'
 
 // Flip to true once product art is wired into the Sets and Decks pages.
@@ -1142,6 +1143,14 @@ const SETTINGS: SettingDef[] = [
     stacked: true,
     render: () => <CardDbFolder />,
   },
+  {
+    id: 'appUpdates', category: 'directory', group: 'global', fields: [],
+    title: 'App updates',
+    desc: 'The app checks GitHub for a new version a few seconds after launch and downloads it in the background. Your decks, settings and card library are not touched.',
+    keywords: ['update', 'updates', 'upgrade', 'version', 'release', 'new version', 'auto update', 'github'],
+    stacked: true,
+    render: () => <AppUpdates />,
+  },
 ]
 
 // ---------- Controls ----------
@@ -1407,6 +1416,49 @@ function CardDbFolder() {
         </button>
       </div>
       {msg && <div className="text-xs text-red-300 mt-2">{msg}</div>}
+    </div>
+  )
+}
+
+function AppUpdates() {
+  const [st, setSt] = useState<UpdateState | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    desktop.getUpdateState().then((s) => { if (alive) setSt(s) })
+    const off = desktop.onUpdateState((s) => { if (alive) setSt(s) })
+    return () => { alive = false; off() }
+  }, [])
+
+  if (!st) return null
+  const busy = st.status === 'checking' || st.status === 'downloading'
+  let line = ''
+  if (st.status === 'unsupported') line = 'Updates work in the installed app only.'
+  else if (st.status === 'checking') line = 'Checking for updates…'
+  else if (st.status === 'latest') line = 'You are on the latest version.'
+  else if (st.status === 'downloading') line = `Downloading ${st.version ?? 'update'}… ${st.percent}%`
+  else if (st.status === 'ready') line = `Version ${st.version} is downloaded and ready.`
+  else if (st.status === 'error') line = `Update check failed: ${st.error ?? 'unknown error'}`
+
+  return (
+    <div>
+      <div className="text-sm text-slate-300">
+        {st.current ? `Version ${st.current}` : 'Version unknown'}
+      </div>
+      {line && <div className={`text-xs mt-1 ${st.status === 'error' ? 'text-red-300' : 'text-slate-400'}`}>{line}</div>}
+      {st.status !== 'unsupported' && (
+        <div className="flex gap-2 mt-2">
+          {st.status === 'ready' ? (
+            <button onClick={() => desktop.installUpdate()} className="text-sm px-3 py-1.5 rounded border border-slate-700 text-slate-300 hover:border-slate-500">
+              Restart and update
+            </button>
+          ) : (
+            <button onClick={() => desktop.checkUpdate().then(setSt)} disabled={busy} className="text-sm px-3 py-1.5 rounded border border-slate-700 text-slate-300 hover:border-slate-500 disabled:opacity-50">
+              {busy ? 'Working…' : 'Check for updates'}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   )
 }

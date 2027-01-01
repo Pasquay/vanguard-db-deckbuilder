@@ -2,7 +2,7 @@
   "name": "vanguarddb",
   "productName": "VanguardDB",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.8.0",
   "description": "Local Cardfight!! Vanguard card database, deck builder, and proxy printer. Browse cards across Vanguard's various eras with full text search, filters, and viewing options. Build decks with real-time legality validation. Print proxy sheets of your saved decks or any of the precon decks built in the app.",
   "license": "MIT",
   "type": "module",
@@ -15,7 +15,8 @@
     "preview": "vite preview",
     "electron:start": "electron .",
     "dist:dir": "npm run index && npm run build && electron-builder --dir",
-    "dist:exe": "npm run index && npm run build && electron-builder --win portable"
+    "dist:exe": "npm run index && npm run build && electron-builder --win nsis --publish never",
+    "dist:publish": "npm run index && npm run build && electron-builder --win nsis --publish always"
   },
   "build": {
     "appId": "com.vanguarddb.app",
@@ -38,16 +39,26 @@
       "icon": "build/icon.ico",
       "target": [
         {
-          "target": "portable",
+          "target": "nsis",
           "arch": [
             "x64"
           ]
         }
       ]
     },
-    "portable": {
-      "artifactName": "VanguardDB-${version}.exe"
-    }
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "VanguardDB-Setup-${version}.exe"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Pasquay",
+        "repo": "vanguard-db-deckbuilder",
+        "releaseType": "release"
+      }
+    ]
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.3",
@@ -64,6 +75,7 @@
   },
   "dependencies": {
     "cors": "^2.8.6",
+    "electron-updater": "^6.6.2",
     "express": "^5.3.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0"
