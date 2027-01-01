@@ -187,6 +187,10 @@ function DeckModal({ deck: rawDeck, byNumber, onClose, onAddToDeck, onOpenInBuil
   const [viewMode, setViewMode] = useState<'individual' | 'stacked'>(dk.previewLayout === 'stack' ? 'stacked' : 'individual')
   const [added, setAdded] = useState(false)
   const [zoomed, setZoomed] = useState<CardRecord | null>(null)
+  const [showExport, setShowExport] = useState(false)
+  const [exportLabels, setExportLabels] = useState(settings.deckBuilder.exportLabels)
+  const [exportNames, setExportNames] = useState(settings.deckBuilder.exportNames)
+  const [copied, setCopied] = useState(false)
   const deck = useMemo(() => splitGZone(rawDeck, byNumber), [rawDeck, byNumber])
 
     const { entries, gEntries, starterEntries } = useMemo(() => {
@@ -226,7 +230,7 @@ function DeckModal({ deck: rawDeck, byNumber, onClose, onAddToDeck, onOpenInBuil
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
       const t = e.target as HTMLElement | null
       if (t && /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName)) return
-      if (document.querySelector('[data-card-lightbox]') || zoomed) return
+      if (document.querySelector('[data-card-lightbox]') || document.querySelector('[data-export-dialog]') || zoomed) return
       onStep(e.key === 'ArrowRight' ? 1 : -1)
     }
     window.addEventListener('keydown', h)
@@ -241,6 +245,47 @@ function DeckModal({ deck: rawDeck, byNumber, onClose, onAddToDeck, onOpenInBuil
     .map((x) => x.c)
     .filter((c, i, a) => a.findIndex((y) => y.card_number === c.card_number) === i)
   const openCard = (c: CardRecord) => (onZoom ? onZoom(c, zoomList) : setZoomed(c))
+
+  // Export: same text format as the deck builder's Export dialog.
+  const exportStarter = starterEntries[0]?.c ?? (deck.starter ? byNumber.get(deck.starter) : undefined)
+  const deckText = () => {
+    const code = (c: CardRecord) => c.card_number.replace('/', '-').replace(/(EN|JP)$/, '')
+    const line = (c: CardRecord, n: number) => n + 'x ' + code(c) + (exportNames ? ' ' + c.name : '')
+    const out: string[] = []
+    if (exportLabels) {
+      if (exportStarter) out.push('Starting Vanguard', line(exportStarter, 1), '')
+      const mainRows = entries
+        .map(({ c, n }) => ({ c, n: starterEntries.length === 0 && exportStarter && c.card_number === exportStarter.card_number ? n - 1 : n }))
+        .filter((r) => r.n > 0)
+      out.push('Main Deck', ...mainRows.map(({ c, n }) => line(c, n)))
+      if (gEntries.length > 0) out.push('', 'G Zone', ...gEntries.map(({ c, n }) => line(c, n)))
+    } else {
+      const merged = new Map<string, { c: CardRecord; n: number }>()
+      for (const { c, n } of [...starterEntries, ...entries]) {
+        const cur = merged.get(c.card_number)
+        if (cur) cur.n += n
+        else merged.set(c.card_number, { c, n })
+      }
+      out.push(...[...merged.values()].map(({ c, n }) => line(c, n)))
+      out.push(...gEntries.map(({ c, n }) => line(c, n)))
+    }
+    return out.join('\n')
+  }
+  const copyText = async () => {
+    const text = deckText()
+    try {
+      await navigator.clipboard.writeText(text)
+    } catch {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      document.body.appendChild(ta)
+      ta.select()
+      document.execCommand('copy')
+      document.body.removeChild(ta)
+    }
+    setCopied(true)
+    setTimeout(() => setCopied(false), 2000)
+  }
 
   const handleAddToDeck = () => {
     const copied: SavedDeck = {
@@ -418,8 +463,39 @@ function DeckModal({ deck: rawDeck, byNumber, onClose, onAddToDeck, onOpenInBuil
           </div>
         )}
 
+        {/* Export dialog */}
+        {showExport && (
+          <div data-export-dialog className="fixed inset-0 z-[70] bg-black/70 flex items-center justify-center p-6" onClick={() => setShowExport(false)}>
+            <div className="w-full max-w-lg rounded-xl border border-slate-700 bg-slate-950 p-4" onClick={(e) => e.stopPropagation()}>
+              <div className="text-sm font-bold mb-1">Export deck list</div>
+              <div className="text-xs text-slate-500 mb-3">One card per line, e.g. <span className="text-slate-300">4x BT01-001 Blaster Blade</span>.</div>
+              <label className="flex items-center gap-2 text-sm text-slate-300 mb-3 cursor-pointer">
+                <input type="checkbox" checked={exportLabels} onChange={(e) => setExportLabels(e.target.checked)} className="accent-amber-400" />
+                Label the starting vanguard and G units
+              </label>
+              <label className="flex items-center gap-2 text-sm text-slate-300 mb-3 cursor-pointer">
+                <input type="checkbox" checked={exportNames} onChange={(e) => setExportNames(e.target.checked)} className="accent-amber-400" />
+                Include card names
+              </label>
+              <textarea readOnly value={deckText()} rows={14} className="w-full bg-slate-900 border border-slate-700 rounded p-2 text-xs font-mono outline-none" />
+              <div className="flex gap-2 mt-3">
+                <button
+                  onClick={() => { void copyText().then(() => setTimeout(() => setShowExport(false), 700)) }}
+                  className="flex-1 py-2 rounded bg-amber-400 text-white text-sm font-bold hover:brightness-110"
+                >
+                  {copied ? 'Copied!' : 'Copy to clipboard'}
+                </button>
+                <button onClick={() => setShowExport(false)} className="px-4 py-2 rounded border border-slate-700 text-sm">Close</button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Footer */}
-        <div className="px-5 py-3 border-t border-slate-800 flex justify-end">
+        <div className="px-5 py-3 border-t border-slate-800 flex justify-end gap-2">
+          <button onClick={() => setShowExport(true)} disabled={isEmpty} title="Export the deck list" className="px-4 py-2 rounded-lg border border-slate-700 text-sm font-semibold hover:border-slate-500 disabled:opacity-40 disabled:cursor-not-allowed">
+            Export
+          </button>
           {onOpenInBuilder ? (
             <button onClick={() => { onOpenInBuilder(rawDeck.id); onClose() }} className="px-4 py-2 rounded-lg bg-amber-400 text-white font-semibold text-sm hover:bg-amber-500">
               Open in Builder
